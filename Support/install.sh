@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs the helper and PAM module, then enables face auth for sudo only.
+# Installs the helper, the PAM module and Face Unlock.app. Does not switch anything on.
 # Run from the repo root:  sudo ./Support/install.sh
 set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Run with sudo."; exit 1; }
@@ -13,24 +13,22 @@ sudo -u "$BUILD_USER" make -C "$REPO/pam"
 install -d -o root -g wheel -m 755 /usr/local/libexec /usr/local/lib/pam
 install -o root -g wheel -m 755 "$REPO/.build/release/faceunlock" /usr/local/libexec/faceunlock
 install -o root -g wheel -m 444 "$REPO/pam/pam_faceunlock.so" /usr/local/lib/pam/pam_faceunlock.so
-install -d -o root -g wheel -m 700 /var/db/macfaceunlock
+install -d -o root -g wheel -m 755 /var/db/macfaceunlock
 
-# sudo_local survives macOS updates (Sonoma and later). Face goes FIRST and is
-# `sufficient`: a match skips the rest; anything else falls through to Touch ID
-# (if you enabled pam_tid) and then the password.
-LINE="auth       sufficient     /usr/local/lib/pam/pam_faceunlock.so timeout=4"
-if [[ ! -f /etc/pam.d/sudo_local ]]; then
-  cp /etc/pam.d/sudo_local.template /etc/pam.d/sudo_local
-fi
-if ! grep -q pam_faceunlock.so /etc/pam.d/sudo_local; then
-  cp /etc/pam.d/sudo_local "/etc/pam.d/sudo_local.bak.$(date +%s)"
-  { echo "$LINE"; cat /etc/pam.d/sudo_local; } > /etc/pam.d/sudo_local.new
-  mv /etc/pam.d/sudo_local.new /etc/pam.d/sudo_local
-  chmod 444 /etc/pam.d/sudo_local
-fi
+echo "Building the app…"
+sudo -u "$BUILD_USER" "$REPO/Support/make-app.sh"
+rm -rf "/Applications/Face Unlock.app"
+cp -R "$REPO/build/Face Unlock.app" /Applications/
+
+# sudo is NOT switched on here. Turn it on in the app, or with:
+#   sudo /usr/local/libexec/faceunlock enable-sudo
+# That adds one `auth sufficient pam_faceunlock.so` line at the top of
+# /etc/pam.d/sudo_local (backed up first). A match skips the rest; anything
+# else falls through to Touch ID (if enabled) and then the password.
 
 echo
-echo "Installed. Next:"
-echo "  1. Install a face model:  sudo /usr/local/libexec/faceunlock install-model <model.mlpackage>"
-echo "  2. Enroll:                sudo /usr/local/libexec/faceunlock enroll"
-echo "  3. KEEP THIS TERMINAL OPEN and test sudo in a new one before closing it."
+echo "Installed. Open Face Unlock from /Applications to:"
+echo "  1. Choose a face recognition model (see docs/MODELS.md)"
+echo "  2. Set up your face"
+echo "  3. Turn on Face Unlock for sudo"
+echo "Keep one Terminal window with sudo open the first time you try it."

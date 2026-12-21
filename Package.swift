@@ -7,7 +7,7 @@ let package = Package(
     products: [
         .library(name: "FaceUnlockCore", targets: ["FaceUnlockCore"]),
         .executable(name: "faceunlock", targets: ["faceunlock"]),
-        .executable(name: "FaceUnlockMenu", targets: ["FaceUnlockMenu"]),
+        .executable(name: "FaceUnlock", targets: ["FaceUnlock"]),
     ],
     targets: [
         .target(name: "FaceUnlockCore"),
@@ -20,6 +20,6 @@ let package = Package(
                               "-Xlinker", "__info_plist", "-Xlinker", Context.packageDirectory + "/Support/cli-Info.plist"])
             ]
         ),
-        .executableTarget(name: "FaceUnlockMenu", dependencies: ["FaceUnlockCore"]),
+        .executableTarget(name: "FaceUnlock", dependencies: ["FaceUnlockCore"]),
     ]
 )

@@ -45,7 +45,9 @@ would break the rule above, so it is not shipped until it can be done without to
 - `faceunlock` (CLI): `enroll`, `list`, `remove`, `test`, `install-model`, and the
   `verify` command the PAM module calls.
 - `pam_faceunlock.so` (C): a tiny PAM module that runs `faceunlock verify` with a timeout.
-- `FaceUnlockMenu` (SwiftUI): a menu bar item to add, test, list and remove faces.
+- `Face Unlock.app` (SwiftUI): a System Settings–style window with a Face ID–style setup
+  ring, a recognition test, strictness and blink settings, and a menu bar item. Every change
+  goes through the standard macOS administrator prompt; the app never runs as root.
 
 ## Install (sudo only)
 
@@ -54,9 +56,17 @@ Requires macOS 14 or later and Xcode command line tools.
 ```bash
 git clone https://github.com/louischarlesgendron-pixel/faceid && cd faceid
 sudo ./Support/install.sh
-sudo /usr/local/libexec/faceunlock install-model /path/to/FaceEmbedding.mlpackage   # see docs/MODELS.md
+open "/Applications/Face Unlock.app"
+```
+
+In the app: choose a face model (see docs/MODELS.md), set up your face, test it, then turn on
+**sudo in Terminal**. Everything is also available from the command line:
+
+```bash
+sudo /usr/local/libexec/faceunlock install-model /path/to/FaceEmbedding.mlpackage
 sudo /usr/local/libexec/faceunlock enroll --label "Desk, daylight"
 sudo /usr/local/libexec/faceunlock test
+sudo /usr/local/libexec/faceunlock enable-sudo
 ```
 
 Keep the first Terminal window open and test `sudo -k; sudo true` in a new window before

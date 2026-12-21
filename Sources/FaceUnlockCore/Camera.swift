@@ -16,7 +16,8 @@ public enum CameraError: Error, CustomStringConvertible {
 
 /// Minimal frame grabber. Delivers CVPixelBuffers on a private queue.
 public final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
-    private let session = AVCaptureSession()
+    /// Exposed so a UI can attach an AVCaptureVideoPreviewLayer.
+    public let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "macfaceunlock.camera")
     private var handler: ((CVPixelBuffer) -> Void)?
 

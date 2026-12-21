@@ -11,6 +11,14 @@ public struct FaceObservation {
     public let eyeOpenness: Float?
     /// Head yaw in radians, if Vision reported it.
     public let yaw: Float?
+    /// Head pitch in radians, if Vision reported it.
+    public let pitch: Float?
+    /// Where the nose sits relative to the centre of all landmarks, in face-box units.
+    /// Roughly (0,0) when looking straight at the camera; grows as the head turns.
+    /// Used to drive the enrollment ring. Not mirrored.
+    public let headOffset: CGPoint?
+    /// Face size relative to the frame width (0...1). Used for "move closer" hints.
+    public let relativeSize: CGFloat
 }
 
 public enum FaceAnalysisResult {
@@ -45,7 +53,20 @@ public final class FaceAnalyzer {
 
         return .face(FaceObservation(crop: crop,
                                      eyeOpenness: Self.eyeOpenness(face.landmarks),
-                                     yaw: face.yaw.map { Float(truncating: $0) }))
+                                     yaw: face.yaw.map { Float(truncating: $0) },
+                                     pitch: face.pitch.map { Float(truncating: $0) },
+                                     headOffset: Self.headOffset(face.landmarks),
+                                     relativeSize: face.boundingBox.width))
+    }
+
+    private static func headOffset(_ landmarks: VNFaceLandmarks2D?) -> CGPoint? {
+        guard let nose = landmarks?.nose?.normalizedPoints, !nose.isEmpty,
+              let all = landmarks?.allPoints?.normalizedPoints, !all.isEmpty else { return nil }
+        func centroid(_ pts: [CGPoint]) -> CGPoint {
+            CGPoint(x: pts.map(\.x).reduce(0, +) / CGFloat(pts.count), y: pts.map(\.y).reduce(0, +) / CGFloat(pts.count))
+        }
+        let n = centroid(nose), c = centroid(all)
+        return CGPoint(x: n.x - c.x, y: n.y - c.y)
     }
 
     private static func eyeOpenness(_ landmarks: VNFaceLandmarks2D?) -> Float? {

@@ -27,4 +27,23 @@ public struct FaceUnlockConfig: Codable, Sendable {
         }
         return cfg
     }
+
+    /// Root only. The directory is created world-readable so the app can show current settings.
+    public func save() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: Self.storeDirectory, withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o755, .ownerAccountID: 0])
+        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try enc.encode(self).write(to: Self.configURL, options: [.atomic])
+        try fm.setAttributes([.posixPermissions: 0o644, .ownerAccountID: 0, .groupOwnerAccountID: 0], ofItemAtPath: Self.configURL.path)
+    }
+
+    /// Named presets the app shows instead of a raw number.
+    public enum Strictness: String, CaseIterable, Codable, Sendable {
+        case relaxed, standard, strict
+        public var threshold: Float { switch self { case .relaxed: 0.72; case .standard: 0.80; case .strict: 0.88 } }
+        public static func nearest(to t: Float) -> Strictness {
+            allCases.min(by: { abs($0.threshold - t) < abs($1.threshold - t) })!
+        }
+    }
 }

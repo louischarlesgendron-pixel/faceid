@@ -8,5 +8,5 @@ if [[ -f /etc/pam.d/sudo_local ]]; then
   chmod 444 /etc/pam.d/sudo_local
 fi
 rm -f /usr/local/libexec/faceunlock /usr/local/lib/pam/pam_faceunlock.so
-rm -rf /var/db/macfaceunlock
+rm -rf /var/db/macfaceunlock "/Applications/Face Unlock.app"
 echo "Face unlock removed. sudo is back to Touch ID / password only."
