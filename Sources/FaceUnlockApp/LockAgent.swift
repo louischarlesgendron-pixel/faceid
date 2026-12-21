@@ -60,11 +60,6 @@ final class LockAgent {
     }
 
     private func start() {
-        // Background helpers get App Nap and coalesced timers, which can delay wake detection
-        // by many seconds. This is latency-critical, so opt out (it doesn't keep the Mac awake).
-        activity = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
-            reason: "Detect lock screen wake for Face Unlock")
         log.notice("lock agent started for \(self.user, privacy: .public); camera: \(Self.cameraStatus, privacy: .public), accessibility: \(AccessibilityPermission.isGranted ? "granted" : "missing", privacy: .public), start: \(LockSettings.startMode.rawValue, privacy: .public)")
         scanner.prepare()
 
@@ -75,6 +70,7 @@ final class LockAgent {
             // Closing the lid can deliver the lock after the sleep, so count any sleep since the last unlock.
             self.sleptWhileLocked = Self.displayAsleep || self.lastSleepAt > self.lastUnlockAt
             self.log.notice("screen locked (notification)\(self.sleptWhileLocked ? ", display asleep" : "", privacy: .public)")
+            self.startWatching()
         }
         dnc.addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
@@ -84,6 +80,7 @@ final class LockAgent {
             self.lastSkipReason = nil
             self.sleptWhileLocked = false
             self.wakeScanUntil = nil
+            self.stopWatching()
         }
         let wnc = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification] {
@@ -95,19 +92,39 @@ final class LockAgent {
             }
         }
         wnc.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            if ScreenLock.isLocked { self?.startWatching() }
             self?.woke("display woke (notification)")
         }
         wnc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            if ScreenLock.isLocked { self?.startWatching() }
             self?.woke("Mac woke from sleep (notification)")
         }
-        if ScreenLock.isLocked { lockedSince = Date() }
         displayWasAsleep = Self.displayAsleep
+        if ScreenLock.isLocked { lockedSince = Date(); startWatching() }
+    }
 
-        // Poll as well: notifications don't always reach a background helper.
+    /// While locked only: poll 4 times a second and opt out of App Nap, because a background
+    /// helper's timers get delayed and display-wake notifications don't always arrive. While
+    /// unlocked nothing runs; the helper just waits for the lock notification.
+    private func startWatching() {
+        guard timer == nil else { return }
+        displayWasAsleep = Self.displayAsleep
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+            reason: "Watch for lock screen wake for Face Unlock")
         let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
         t.tolerance = 0.05
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        log.notice("watching for wake (screen locked)")
+    }
+
+    private func stopWatching() {
+        guard let t = timer else { return }
+        t.invalidate()
+        timer = nil
+        if let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
+        log.notice("stopped watching (screen unlocked)")
     }
 
     private func tick() {
@@ -119,6 +136,8 @@ final class LockAgent {
         guard ScreenLock.isLocked else {
             lockedSince = nil
             wakeScanUntil = nil
+            // Unlocked with no notification: stop once nothing is running.
+            if !attempting { stopWatching() }
             return
         }
         if lockedSince == nil { lockedSince = Date() }
