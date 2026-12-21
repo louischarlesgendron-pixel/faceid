@@ -49,9 +49,16 @@ would break the rule above, so it is not shipped until it can be done without to
   ring, a recognition test, strictness and blink settings, and a menu bar item. Every change
   goes through the standard macOS administrator prompt; the app never runs as root.
 
+## Screenshots
+
+<p>
+  <img src="docs/screenshots/main-window.png" width="380" alt="Face Unlock main window">
+  <img src="docs/screenshots/setup-intro.png" width="380" alt="Set Up Face Unlock sheet">
+</p>
+
 ## Install (sudo only)
 
-Requires macOS 14 or later and Xcode command line tools.
+Requires macOS 14 or later and Xcode (the app uses SwiftUI macros that the Command Line Tools alone don’t include).
 
 ```bash
 git clone https://github.com/louischarlesgendron-pixel/faceid && cd faceid

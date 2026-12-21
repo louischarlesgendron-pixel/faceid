@@ -29,35 +29,12 @@ struct SettingsView: View {
             }
 
             Section {
-                if model.faces.isEmpty {
-                    HStack {
-                        SettingsIcon(systemName: "person.crop.circle.badge.plus", color: .gray)
-                        Text("No faces set up").foregroundStyle(.secondary)
-                    }
-                }
-                ForEach(model.faces) { face in
-                    HStack(spacing: 10) {
-                        SettingsIcon(systemName: "faceid", color: .green)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(face.label)
-                            Text("Added \(face.createdAt.formatted(date: .abbreviated, time: .omitted))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Remove…") { pendingRemoval = face }
-                            .controlSize(.small)
-                    }
-                }
-                HStack {
-                    Spacer()
-                    Button(model.faces.isEmpty ? "Set Up Face Unlock…" : "Add Another Face…") { showEnroll = true }
-                        .disabled(!model.canEnroll)
-                }
+                FacesGrid(faces: model.faces, canAdd: model.canEnroll && !model.busy,
+                          onAdd: { showEnroll = true }, onRemove: { pendingRemoval = $0 })
             } header: {
                 Text("Faces")
             } footer: {
-                Text("Add a face more than once, for example with and without glasses, to make recognition more reliable.")
-                    .font(.caption).foregroundStyle(.secondary)
+                SectionFooter("Add a face more than once, for example with and without glasses, to make recognition more reliable.")
             }
 
             Section {
@@ -74,9 +51,7 @@ struct SettingsView: View {
             } header: {
                 Text("Use Face Unlock For")
             } footer: {
-                Label("Face Unlock only adds a way in. If your face isn’t recognized within a few seconds, Touch ID and your password work as usual.",
-                      systemImage: "lock.shield")
-                    .font(.caption).foregroundStyle(.secondary)
+                SectionFooter("Face Unlock only adds a way in. If your face isn’t recognized within a few seconds, Touch ID and your password work as usual.")
             }
 
             Section {
@@ -150,6 +125,114 @@ private struct HeaderView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
+    }
+}
+
+/// Fingerprint-style tiles, like the Touch ID pane in System Settings.
+private struct FacesGrid: View {
+    let faces: [FaceSummary]
+    let canAdd: Bool
+    let onAdd: () -> Void
+    let onRemove: (FaceSummary) -> Void
+
+    private let columns = [GridItem(.adaptive(minimum: 104, maximum: 120), spacing: 12, alignment: .top)]
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+            ForEach(faces) { face in
+                FaceTile(face: face) { onRemove(face) }
+            }
+            AddFaceTile(title: faces.isEmpty ? "Set Up Face Unlock" : "Add Face", action: onAdd)
+                .disabled(!canAdd)
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+private struct FaceTile: View {
+    let face: FaceSummary
+    let onRemove: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                Circle()
+                    .fill(Color.green.gradient)
+                    .frame(width: 64, height: 64)
+                    .overlay(
+                        Image(systemName: "faceid")
+                            .font(.system(size: 30, weight: .regular))
+                            .foregroundStyle(.white)
+                    )
+                Button(action: onRemove) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 18))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color(nsColor: .darkGray))
+                }
+                .buttonStyle(.plain)
+                .help("Remove “\(face.label)”")
+                .offset(x: 4, y: -4)
+                .opacity(hovering ? 1 : 0)
+            }
+            Text(face.label)
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Text(face.createdAt.formatted(date: .abbreviated, time: .omitted))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovering = h } }
+        .contextMenu { Button("Remove “\(face.label)”…", role: .destructive, action: onRemove) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Remove", onRemove)
+    }
+}
+
+private struct AddFaceTile: View {
+    let title: String
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Circle()
+                    .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 64, height: 64)
+                    .overlay(
+                        Image(systemName: "plus")
+                            .font(.system(size: 24, weight: .medium))
+                            .foregroundStyle(isEnabled ? Color.accentColor : Color.secondary)
+                    )
+                Text(title)
+                    .font(.callout)
+                    .foregroundStyle(isEnabled ? .primary : .secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Section footer text, aligned with the rows above it like System Settings.
+private struct SectionFooter: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

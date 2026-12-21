@@ -7,7 +7,8 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_USER="${SUDO_USER:-$USER}"
 
 echo "Building (as $BUILD_USER)…"
-sudo -u "$BUILD_USER" swift build -c release --package-path "$REPO"
+# Only the CLI here; make-app.sh builds the app (which needs Xcode for SwiftUI macros).
+sudo -u "$BUILD_USER" swift build -c release --package-path "$REPO" --product faceunlock
 sudo -u "$BUILD_USER" make -C "$REPO/pam"
 
 install -d -o root -g wheel -m 755 /usr/local/libexec /usr/local/lib/pam

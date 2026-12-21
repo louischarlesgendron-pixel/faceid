@@ -16,6 +16,9 @@ enum Privileged {
 
     /// Returns the helper's stdout.
     static func run(_ arguments: [String], prompt: String) async throws -> String {
+        guard helperInstalled else {
+            throw Failure(message: "The Face Unlock helper isn’t installed. Run “sudo ./Support/install.sh” from the project folder.")
+        }
         let command = ([helper] + arguments).map(shellQuote).joined(separator: " ")
         let source = "do shell script \(appleScriptString(command)) with prompt \(appleScriptString(prompt)) with administrator privileges"
         return try await withCheckedThrowingContinuation { cont in

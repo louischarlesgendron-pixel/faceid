@@ -21,7 +21,9 @@ final class AppModel: ObservableObject {
 
     init() { refresh() }
 
-    var canEnroll: Bool { helperInstalled && (modelInstalled || devEmbedderAllowed) }
+    /// With FACEUNLOCK_ALLOW_DEV_EMBEDDER=1 the setup flow opens without the helper or a model,
+    /// so the UI can be tried during development. Saving still needs the helper.
+    var canEnroll: Bool { (helperInstalled && modelInstalled) || devEmbedderAllowed }
 
     func refresh() {
         faces = TemplateStore(user: user).loadIndex().sorted { $0.createdAt < $1.createdAt }
