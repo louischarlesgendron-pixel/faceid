@@ -86,18 +86,17 @@ final class LockIndicator {
 
     private struct Badge: View {
         @ObservedObject var model: Model
-        @State private var pulse = false
 
         var body: some View {
             VStack(spacing: 10) {
                 ZStack {
                     switch model.state {
                     case .scanning:
+                        // Restarts on every scan, unlike an onAppear-driven flag.
                         FaceGlyph(lineScale: 0.9)
                             .frame(width: 48, height: 48)
-                            .opacity(pulse ? 0.45 : 1)
-                            .animation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: pulse)
-                            .onAppear { pulse = true }
+                            .phaseAnimator([1.0, 0.45]) { content, phase in content.opacity(phase) }
+                                animation: { _ in .easeInOut(duration: 0.8) }
                     case .matched:
                         Image(systemName: "checkmark.circle")
                             .foregroundStyle(.green)

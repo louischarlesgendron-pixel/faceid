@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The Face Unlock mark: a ring of rounded ticks around two eyes and a smile.
 /// It replaces the SF Symbol "faceid", which Apple only allows for its own Face ID.
-/// Geometry matches assets/brand/glyph.svg (drawn on a 256 × 256 grid).
+/// Geometry matches docs/brand/icon.svg (drawn on a 256 × 256 grid).
 struct FaceGlyph: View {
     /// Fewer ticks read better at menu bar sizes.
     var ticks: Int = 28
@@ -32,8 +32,10 @@ struct FaceGlyph: View {
     /// A template image for the menu bar (macOS tints it for light and dark bars).
     static func menuBarImage(pointSize: CGFloat = 18, dimmed: Bool = false) -> NSImage {
         let image = NSImage(size: NSSize(width: pointSize, height: pointSize), flipped: true) { rect in
-            NSColor.black.withAlphaComponent(dimmed ? 0.45 : 1).set()
-            FaceGlyphGeometry(side: rect.width, origin: .zero, ticks: 16, lineScale: 1.25).drawWithAppKit()
+            // Template images keep only alpha; 0.55 reads as "off" without vanishing.
+            NSColor.black.withAlphaComponent(dimmed ? 0.55 : 1).set()
+            // Fewer, heavier ticks so the ring stays crisp at 18 pt (36 px on Retina).
+            FaceGlyphGeometry(side: rect.width, origin: .zero, ticks: 12, lineScale: 1.7).drawWithAppKit()
             return true
         }
         image.isTemplate = true
