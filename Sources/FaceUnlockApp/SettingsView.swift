@@ -67,6 +67,13 @@ struct SettingsView: View {
                                      }
                                  }())
                     }
+                    Picker(selection: Binding(get: { model.lockBadgeStyle }, set: { model.setLockBadgeStyle($0) })) {
+                        Text("Notch").tag(LockSettings.BadgeStyle.notch)
+                        Text("Center").tag(LockSettings.BadgeStyle.center)
+                    } label: {
+                        RowLabel(icon: "rectangle.topthird.inset.filled", color: .indigo, title: "Badge style",
+                                 subtitle: "Where the lock screen shows that it’s looking for you")
+                    }
                 }
                 if let missing = model.lockUnlockMissingPermission {
                     WarningRow(title: "Lock screen unlock needs \(missing) access",

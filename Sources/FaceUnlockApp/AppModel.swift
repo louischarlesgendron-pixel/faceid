@@ -17,6 +17,7 @@ final class AppModel: ObservableObject {
     @Published var lockUnlockEnabled = false
     @Published var lockUnlockPaused: String?
     @Published var lockStartMode: LockSettings.StartMode = .onWake
+    @Published var lockBadgeStyle: LockSettings.BadgeStyle = .notch
     /// The lock-screen helper shares the app's permissions; it can't ask for them while locked.
     @Published var lockUnlockMissingPermission: String?
     @Published var busy = false
@@ -41,6 +42,7 @@ final class AppModel: ObservableObject {
         lockUnlockEnabled = LockAgentInstaller.isInstalled
         lockUnlockPaused = LockSettings.pausedReason
         lockStartMode = LockSettings.startMode
+        lockBadgeStyle = LockSettings.badgeStyle
         let cameraOK = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
         lockUnlockMissingPermission = !lockUnlockEnabled ? nil
             : !cameraOK ? "Camera"
@@ -66,6 +68,11 @@ final class AppModel: ObservableObject {
         try LockAgentInstaller.install()
         LockSettings.pausedReason = nil
         refresh()
+    }
+
+    func setLockBadgeStyle(_ style: LockSettings.BadgeStyle) {
+        LockSettings.badgeStyle = style
+        lockBadgeStyle = style
     }
 
     func setLockStartMode(_ mode: LockSettings.StartMode) {

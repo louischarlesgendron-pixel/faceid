@@ -9,8 +9,9 @@ if CommandLine.arguments.contains("--preview-lock-badge") {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     let badge = LockIndicator()
+    let fail = CommandLine.arguments.contains("--fail")
     badge.show(.scanning)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { badge.show(.matched) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { badge.show(fail ? .failed : .matched) }
     DispatchQueue.main.asyncAfter(deadline: .now() + 5) { exit(0) }
     app.run()
 } else if CommandLine.arguments.contains("--lock-agent") {

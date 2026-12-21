@@ -28,6 +28,18 @@ enum LockSettings {
         }
         set { defaults.set(newValue.rawValue, forKey: startModeKey) }
     }
+
+    enum BadgeStyle: String, CaseIterable { case notch, center }
+    static let badgeStyleKey = "lockBadgeStyle"
+
+    /// Where the lock screen badge appears. Read each time the badge is shown.
+    static var badgeStyle: BadgeStyle {
+        get {
+            defaults.synchronize()
+            return defaults.string(forKey: badgeStyleKey).flatMap(BadgeStyle.init) ?? .notch
+        }
+        set { defaults.set(newValue.rawValue, forKey: badgeStyleKey) }
+    }
 }
 
 /// The Mac login password, kept in the login keychain. Only this app can read it without a prompt.
