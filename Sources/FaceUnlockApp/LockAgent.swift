@@ -25,13 +25,42 @@ import os
 ///   until you run setup again, so a changed password can't cause lockouts.
 final class LockAgent {
     static func runForever() -> Never {
-        // An accessory app (no Dock icon, never activates) so it can draw the lock screen badge.
+        // Background-only, so it can draw the lock screen badge without counting as the running
+        // copy of Face Unlock: otherwise opening the app just activates this helper.
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        let opener = SettingsOpener()
+        app.delegate = opener
         let agent = LockAgent()
         agent.start()
         app.run()
+        withExtendedLifetime(opener) {}
         exit(0)
+    }
+
+    /// macOS treats this helper as the running copy of Face Unlock (same app bundle), so opening
+    /// the app from Finder, the Dock or Spotlight reaches the helper instead of starting the
+    /// settings window. Pass it on: start a separate settings instance, or bring the existing
+    /// one forward.
+    private final class SettingsOpener: NSObject, NSApplicationDelegate {
+        func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+            openSettings(); return false
+        }
+
+        func application(_ application: NSApplication, open urls: [URL]) { openSettings() }
+
+        private func openSettings() {
+            let me = ProcessInfo.processInfo.processIdentifier
+            if let other = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+                .first(where: { $0.processIdentifier != me && $0.activationPolicy == .regular }) {
+                other.activate()
+                return
+            }
+            let config = NSWorkspace.OpenConfiguration()
+            config.createsNewApplicationInstance = true
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
+        }
     }
 
     private let log = Logger(subsystem: "dev.faceid.FaceUnlock", category: "lockagent")
