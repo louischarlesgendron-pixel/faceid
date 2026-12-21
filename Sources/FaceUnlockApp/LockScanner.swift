@@ -53,6 +53,7 @@ final class LockScanner: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
     private var templates: [FaceTemplate] = []
     private var threshold: Float = 1
     private var requiredFrames = 2
+    private var requireBlink = true
     private var streak = 0
     private var bestScore: Float = -1
     private var blink = BlinkDetector()
@@ -105,8 +106,8 @@ final class LockScanner: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
     }
 
     /// Runs one scan and blocks until a decision, `timeout`, or `shouldContinue` returns a reason to stop.
-    /// A blink seen at any point counts; `requiredFrames` consecutive matching frames are needed.
-    func scan(user: String, threshold: Float, requiredFrames: Int, timeout: TimeInterval,
+    /// With `requireBlink`, a blink seen at any point counts; `requiredFrames` consecutive matching frames are needed.
+    func scan(user: String, threshold: Float, requiredFrames: Int, requireBlink: Bool, timeout: TimeInterval,
               triggeredAt: Date, shouldContinue: @escaping () -> String?) -> (Outcome, Timings) {
         guard let embedder else { return (.failed("no face model"), Timings()) }
         let templates: [FaceTemplate]
@@ -118,6 +119,7 @@ final class LockScanner: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         self.templates = templates
         self.threshold = threshold
         self.requiredFrames = requiredFrames
+        self.requireBlink = requireBlink
         self.shouldContinue = shouldContinue
         started = triggeredAt
         streak = 0; bestScore = -1; blink = BlinkDetector(); outcome = nil; timings = Timings()
@@ -182,7 +184,7 @@ final class LockScanner: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         blink.feed(face.eyeOpenness)
         bestScore = max(bestScore, score)
         streak = score >= threshold ? streak + 1 : 0
-        let decided = streak >= requiredFrames && blink.blinked
+        let decided = streak >= requiredFrames && (!requireBlink || blink.blinked)
         lock.unlock()
         if decided { finish(.match(score: score)) }
     }

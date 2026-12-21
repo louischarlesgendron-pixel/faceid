@@ -9,7 +9,7 @@ import os
 ///
 /// It never touches the authorization database, so Touch ID, Apple Watch and the password
 /// field keep working exactly as before. When the screen is locked and you wake it or touch
-/// the Mac, it looks for the enrolled face (blink required). On a match it types the stored
+/// the Mac, it looks for the enrolled face (plus a blink if "Require a blink" is on). On a match it types the stored
 /// password into the lock screen's password field and presses Return.
 ///
 /// Safety rules:
@@ -243,7 +243,8 @@ final class LockAgent {
         }
         let config = FaceUnlockConfig.load()
         let (outcome, timings) = scanner.scan(
-            user: user, threshold: config.matchThreshold, requiredFrames: 2, timeout: timeout,
+            user: user, threshold: config.matchThreshold, requiredFrames: 2,
+            requireBlink: config.requireBlink, timeout: timeout,
             triggeredAt: triggeredAt,
             shouldContinue: { ScreenLock.isLocked ? nil : "the screen was unlocked" })
         log.notice("scan: \(outcome.description, privacy: .public); \(timings.description, privacy: .public)")
