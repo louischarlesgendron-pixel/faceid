@@ -38,11 +38,14 @@ mlmodel.license = "Apache-2.0 (OpenCV Zoo face_recognition_sface_2021dec)"
 mlmodel.author = "OpenCV Zoo SFace, converted for Mac Face Unlock"
 meta = mlmodel.user_defined_metadata
 meta["faceunlock.model.id"] = "sface-2021dec"
-# Starting points, not calibrated. OpenCV's 1:1 verification threshold for SFace is 0.363;
-# unlock should sit above it. Recalibrate with `faceunlock test` on real faces.
-meta["faceunlock.threshold.relaxed"] = "0.40"
-meta["faceunlock.threshold.standard"] = "0.45"
-meta["faceunlock.threshold.strict"] = "0.52"
+# Standard (0.65) sits midway between the lowest genuine score seen so far (0.83, the
+# enrolled owner at the lock screen) and the typical impostor ceiling (OpenCV's SFace 1:1
+# verification threshold, 0.363), leaving a wide margin on both sides. Relaxed and strict
+# sit 0.10 either side. Still to be checked against a real stranger's score with
+# `faceunlock test`.
+meta["faceunlock.threshold.relaxed"] = "0.55"
+meta["faceunlock.threshold.standard"] = "0.65"
+meta["faceunlock.threshold.strict"] = "0.75"
 mlmodel.save(dst)
 print(f"Saved {dst}")
 

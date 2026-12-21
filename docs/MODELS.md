@@ -21,8 +21,12 @@ sudo /usr/local/libexec/faceunlock install-model build/FaceEmbedding.mlpackage
 [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) is a
 128-d MobileFaceNet-style model released by OpenCV under Apache-2.0. Faces are aligned to the
 standard ArcFace 5-point template (eyes, nose tip, mouth corners) using Apple Vision landmarks
-before embedding. Its match thresholds (relaxed 0.40, standard 0.45, strict 0.52 cosine) are
-stored in the model's metadata. They are starting points, not calibrated values.
+before embedding. Its match thresholds (relaxed 0.55, standard 0.65, strict 0.75 cosine) are
+stored in the model's metadata. Standard sits midway between the lowest genuine score seen
+so far (about 0.83, the owner at the lock screen) and the typical impostor ceiling (OpenCV's
+own SFace verification threshold, 0.363), so there is a wide margin on both sides. They are
+not yet checked against a real stranger's score: run `faceunlock test` with another person
+and keep the threshold well above their best score.
 
 The model file isn't committed to this repo; the script fetches it from OpenCV's repository.
 
