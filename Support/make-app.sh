@@ -13,6 +13,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$(swift build -c release --show-bin-path)/FaceUnlockApp" "$APP/Contents/MacOS/FaceUnlock"
 cp Support/app-Info.plist "$APP/Contents/Info.plist"
+cp Support/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # macOS ties camera and Accessibility permissions to the signature. An ad-hoc signature
 # changes with every build, so each rebuild silently loses them (and the lock-screen
 # helper can't ask again while the screen is locked). Use a stable identity when there
