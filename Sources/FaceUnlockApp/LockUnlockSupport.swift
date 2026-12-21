@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import LocalAuthentication
 import OpenDirectory
 import Security
 
@@ -34,6 +35,8 @@ enum LockKeychain {
     }
 
     static func load(user: String) -> String? {
+        let context = LAContext()
+        context.interactionNotAllowed = true
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -41,7 +44,7 @@ enum LockKeychain {
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
             // Never show a Keychain prompt at the lock screen; fail instead.
-            kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+            kSecUseAuthenticationContext as String: context,
         ]
         var out: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }

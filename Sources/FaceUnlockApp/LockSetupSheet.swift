@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Opt-in setup for the experimental lock-screen unlock.
@@ -32,6 +33,11 @@ struct LockSetupSheet: View {
         }
         .frame(width: 480, height: 540)
         .onReceive(poll) { _ in accessibility = AccessibilityPermission.isGranted }
+        .onDisappear {
+            // Cancelled after the password step: don't leave the password in the Keychain
+            // when nothing will use it.
+            if step != .done && !LockAgentInstaller.isInstalled { LockKeychain.delete(user: model.user) }
+        }
     }
 
     // MARK: Steps

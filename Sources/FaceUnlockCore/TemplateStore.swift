@@ -108,7 +108,8 @@ public struct TemplateStore {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/chmod")
         p.arguments = ["+a", "\(user) allow read", path]
-        try? p.run(); p.waitUntilExit()
+        // waitUntilExit() on a process that never started would crash.
+        do { try p.run(); p.waitUntilExit() } catch {}
     }
 
     public static func checkOwnership(_ url: URL) throws {
