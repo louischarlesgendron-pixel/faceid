@@ -1,3 +1,4 @@
+import AVFoundation
 import Combine
 import SwiftUI
 
@@ -13,6 +14,7 @@ struct LockSetupSheet: View {
     @State private var checking = false
     @State private var error: String?
     @State private var accessibility = AccessibilityPermission.isGranted
+    @State private var camera = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
     private let poll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -32,7 +34,10 @@ struct LockSetupSheet: View {
             footer.padding(16)
         }
         .frame(width: 480, height: 540)
-        .onReceive(poll) { _ in accessibility = AccessibilityPermission.isGranted }
+        .onReceive(poll) { _ in
+            accessibility = AccessibilityPermission.isGranted
+            camera = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+        }
         .onDisappear {
             // Cancelled after the password step: don't leave the password in the Keychain
             // when nothing will use it.
@@ -80,19 +85,33 @@ struct LockSetupSheet: View {
     private var permissionStep: some View {
         VStack(spacing: 16) {
             SettingsIcon(systemName: "accessibility", color: .blue, size: 56)
-            Text("Allow Typing at the Lock Screen").font(.title2).bold()
-            Text("Face Unlock needs Accessibility access to type your password into the lock screen. Turn on Face Unlock in Privacy & Security › Accessibility.")
+            Text("Allow Camera and Typing").font(.title2).bold()
+            Text("The lock screen helper is part of Face Unlock, so it uses the app’s permissions. It can’t ask for them while your Mac is locked, so allow both now.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
-            Label(accessibility ? "Access granted" : "Waiting for access…",
-                  systemImage: accessibility ? "checkmark.circle.fill" : "hourglass")
-                .foregroundStyle(accessibility ? .green : .secondary)
-                .contentTransition(.symbolEffect(.replace))
-            if !accessibility {
-                Button("Open Accessibility Settings…") {
-                    AccessibilityPermission.request()
-                    AccessibilityPermission.openSettings()
+            Form {
+                LabeledContent {
+                    if camera {
+                        Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else {
+                        Button("Allow…") { requestCamera() }
+                    }
+                } label: {
+                    Label("Camera", systemImage: "camera")
+                }
+                LabeledContent {
+                    if accessibility {
+                        Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else {
+                        Button("Open Settings…") {
+                            AccessibilityPermission.request()
+                            AccessibilityPermission.openSettings()
+                        }
+                    }
+                } label: {
+                    Label("Accessibility (typing)", systemImage: "keyboard")
                 }
             }
+            .formStyle(.grouped).scrollDisabled(true).frame(height: 120)
             if let error { Text(error).font(.callout).foregroundStyle(.red).multilineTextAlignment(.center) }
         }
     }
@@ -128,7 +147,7 @@ struct LockSetupSheet: View {
             case .permission:
                 Button("Turn On") { turnOn() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled(!accessibility || checking)
+                    .disabled(!accessibility || !camera || checking)
             case .done:
                 Button("Done") { dismiss() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }
@@ -152,6 +171,14 @@ struct LockSetupSheet: View {
                     withAnimation(.smooth) { step = .permission }
                 } catch { self.error = error.localizedDescription }
             }
+        }
+    }
+
+    private func requestCamera() {
+        if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+            Task { camera = await AVCaptureDevice.requestAccess(for: .video) }
+        } else {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
         }
     }
 

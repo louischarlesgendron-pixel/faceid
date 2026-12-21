@@ -52,6 +52,12 @@ struct SettingsView: View {
                                      : "Experimental · types your saved password after a match")
                 }
                 .disabled(model.faces.isEmpty || !model.modelInstalled || model.busy)
+                if let missing = model.lockUnlockMissingPermission {
+                    WarningRow(title: "Lock screen unlock needs \(missing) access",
+                               detail: "The helper can’t ask for it while your Mac is locked. Allow it now.") {
+                        Button("Set Up Again…") { showLockSetup = true }
+                    }
+                }
                 if let reason = model.lockUnlockPaused {
                     WarningRow(title: "Lock screen unlock is paused", detail: reason) {
                         Button("Set Up Again…") { showLockSetup = true }

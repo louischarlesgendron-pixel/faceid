@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreGraphics
 import FaceUnlockCore
 import Foundation
@@ -33,15 +34,19 @@ final class LockAgent {
     private var lastAttempt = Date.distantPast
     private var attempting = false
     private var timer: Timer?
+    private var lastSkipReason: String?
 
     private func start() {
-        log.info("lock agent started for \(self.user, privacy: .public)")
+        log.notice("lock agent started for \(self.user, privacy: .public); camera: \(Self.cameraStatus, privacy: .public), accessibility: \(AccessibilityPermission.isGranted ? "granted" : "missing", privacy: .public)")
         let dnc = DistributedNotificationCenter.default()
         dnc.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
+            self?.log.notice("screen locked (notification)")
             self?.lockedSince = Date()
         }
         dnc.addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
+            self?.log.notice("screen unlocked (notification)")
             self?.lockedSince = nil
+            self?.lastSkipReason = nil
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.consider(trigger: "display wake")
@@ -61,25 +66,49 @@ final class LockAgent {
     }
 
     private func consider(trigger: String) {
-        guard !attempting, ScreenLock.isLocked else { return }
-        guard LockSettings.pausedReason == nil else { return }
-        guard let since = lockedSince, Date().timeIntervalSince(since) > 5 else { return }
-        guard Date().timeIntervalSince(lastAttempt) > 15 else { return }
-        guard userIsNotTyping() else { return }
-        guard AccessibilityPermission.isGranted else {
-            log.error("no Accessibility permission; can't type at the lock screen")
+        if let reason = skipReason() {
+            // Log each reason once per change, so a plain `log show` explains what happened
+            // without a line every second.
+            if reason != lastSkipReason { log.notice("not trying (\(trigger, privacy: .public)): \(reason, privacy: .public)") }
+            lastSkipReason = reason
             return
         }
+        lastSkipReason = nil
         attempting = true
         lastAttempt = Date()
-        log.info("attempt (\(trigger, privacy: .public))")
+        log.notice("attempt (\(trigger, privacy: .public))")
         queue.async { [weak self] in self?.attempt() }
+    }
+
+    private func skipReason() -> String? {
+        if attempting { return "an attempt is already running" }
+        if !ScreenLock.isLocked { return "screen is not locked" }
+        if let paused = LockSettings.pausedReason { return "paused: \(paused)" }
+        guard let since = lockedSince else { return "lock time unknown" }
+        if Date().timeIntervalSince(since) <= 5 { return "locked less than 5 seconds ago" }
+        if Date().timeIntervalSince(lastAttempt) <= 15 { return "waiting 15 seconds after the last attempt" }
+        if !userIsNotTyping() { return "you were typing" }
+        if !AccessibilityPermission.isGranted { return "no Accessibility permission, so it can't type at the lock screen" }
+        if AVCaptureDevice.authorizationStatus(for: .video) != .authorized {
+            return "no camera permission (\(Self.cameraStatus)). Open Face Unlock and run Test Recognition to grant it"
+        }
+        return nil
+    }
+
+    static var cameraStatus: String {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: return "granted"
+        case .denied: return "denied"
+        case .restricted: return "restricted"
+        case .notDetermined: return "not asked yet"
+        @unknown default: return "unknown"
+        }
     }
 
     private func attempt() {
         defer { DispatchQueue.main.async { self.attempting = false } }
         guard let password = LockKeychain.load(user: user) else {
-            log.error("no stored password (or Keychain refused without a prompt)")
+            log.error("attempt stopped: no stored password, or the Keychain refused without a prompt")
             return
         }
         let templates: [FaceTemplate]
@@ -88,7 +117,7 @@ final class LockAgent {
             templates = try TemplateStore(user: user).load()
             embedder = try CoreMLFaceEmbedder()
         } catch {
-            log.error("can't load faces or model: \(String(describing: error), privacy: .public)")
+            log.error("attempt stopped: can't load faces or model: \(String(describing: error), privacy: .public)")
             return
         }
         var config = FaceUnlockConfig.load()
@@ -97,13 +126,17 @@ final class LockAgent {
 
         let outcome = FaceVerifier(config: config, embedder: embedder, templates: templates).run()
         guard case .match(let score) = outcome else {
-            log.info("no match: \(String(describing: outcome), privacy: .public)")
+            log.notice("attempt ended without a match: \(String(describing: outcome), privacy: .public)")
             return
         }
-        log.info("match \(score, privacy: .public)")
+        log.notice("face matched (score \(score, privacy: .public))")
 
         // Re-check right before typing.
-        guard ScreenLock.isLocked, userIsNotTyping() else { return }
+        guard ScreenLock.isLocked, userIsNotTyping() else {
+            log.notice("not typing: the screen was unlocked or you started typing")
+            return
+        }
+        log.notice("typing the saved password")
         type(password)
 
         // Did it work? If not, pause for good: a wrong stored password must never be retried.
@@ -111,6 +144,8 @@ final class LockAgent {
         if ScreenLock.isLocked {
             LockSettings.pausedReason = "The saved password didn’t unlock your Mac. It may have changed. Set up lock screen unlock again to resume."
             log.error("typed password did not unlock; pausing")
+        } else {
+            log.notice("unlocked")
         }
     }
 

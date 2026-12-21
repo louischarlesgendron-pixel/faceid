@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import FaceUnlockCore
 import Foundation
 import UniformTypeIdentifiers
@@ -15,6 +16,8 @@ final class AppModel: ObservableObject {
     @Published var requireBlink = true
     @Published var lockUnlockEnabled = false
     @Published var lockUnlockPaused: String?
+    /// The lock-screen helper shares the app's permissions; it can't ask for them while locked.
+    @Published var lockUnlockMissingPermission: String?
     @Published var busy = false
     @Published var errorMessage: String?
 
@@ -36,6 +39,10 @@ final class AppModel: ObservableObject {
         modelInstalled = FileManager.default.fileExists(atPath: CoreMLFaceEmbedder.defaultModelURL.path)
         lockUnlockEnabled = LockAgentInstaller.isInstalled
         lockUnlockPaused = LockSettings.pausedReason
+        let cameraOK = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+        lockUnlockMissingPermission = !lockUnlockEnabled ? nil
+            : !cameraOK ? "Camera"
+            : !AccessibilityPermission.isGranted ? "Accessibility" : nil
         let cfg = FaceUnlockConfig.load()
         strictness = ModelProfile.installed().nearest(to: cfg.matchThreshold)
         requireBlink = cfg.requireBlink
