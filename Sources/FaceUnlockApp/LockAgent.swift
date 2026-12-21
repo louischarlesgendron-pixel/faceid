@@ -8,20 +8,20 @@ import os
 /// Lock-screen helper (experimental). Runs in the user's session from a LaunchAgent.
 ///
 /// It never touches the authorization database, so Touch ID, Apple Watch and the password
-/// field keep working exactly as before. When the screen is locked and someone wakes it or
-/// moves the mouse, it looks for the enrolled face (blink required). On a match it types the
-/// stored password into the lock screen's password field and presses Return.
+/// field keep working exactly as before. When the screen is locked and you wake it or touch
+/// the Mac, it looks for the enrolled face (blink required). On a match it types the stored
+/// password into the lock screen's password field and presses Return.
 ///
 /// Safety rules:
-/// - Never types while you're typing (any key press in the last 2 seconds cancels).
-/// - Never attempts right after locking: the screen must have been locked for 5 seconds,
-///   so locking and walking away doesn't immediately unlock again.
+/// - Scans only while the screen is locked right now, re-checked on every camera frame. The
+///   camera stops the moment the screen unlocks (for example within the "require password
+///   after N minutes" grace period, when macOS unlocks by itself).
+/// - Never types within 2 seconds of a key press, and clears the password field first.
+/// - Starts by itself only when the display wakes after sleeping while locked (lid open,
+///   power button, display sleep), and keeps trying for at most 30 seconds. After a lock with
+///   the display still on (Ctrl-Cmd-Q at your desk) it waits 5 seconds and needs a touch.
 /// - If a typed password doesn't unlock the screen, it pauses itself and never retries
 ///   until you run setup again, so a changed password can't cause lockouts.
-/// - Gives up after 8 seconds per attempt and waits 15 seconds before another.
-/// - Starts by itself only when the display wakes after sleeping while locked (lid open,
-///   display sleep), and then keeps trying for at most 30 seconds. A lock with the display
-///   still on (Ctrl-Cmd-Q at your desk) still needs a touch, click or modifier key after 5 s.
 final class LockAgent {
     static func runForever() -> Never {
         let agent = LockAgent()
@@ -32,19 +32,25 @@ final class LockAgent {
 
     private let log = Logger(subsystem: "dev.faceid.FaceUnlock", category: "lockagent")
     private let user = NSUserName()
-    private let queue = DispatchQueue(label: "faceunlock.lockagent")
+    private let queue = DispatchQueue(label: "faceunlock.lockagent", qos: .userInteractive)
+    private let scanner = LockScanner()
+    private var activity: NSObjectProtocol?
+    private var timer: Timer?
+
+    // Main-thread state.
     private var lockedSince: Date?
     private var lastAttempt = Date.distantPast
     private var attempting = false
-    private var timer: Timer?
     private var lastSkipReason: String?
     /// The display slept at some point since this lock began, so a wake means someone came back.
     private var sleptWhileLocked = false
     private var displayWasAsleep = false
     private var lastSleepAt = Date.distantPast
-    /// While set and in the future, retry right away after each attempt (no touch needed).
+    /// While set and in the future, keep scanning with no touch needed.
     private var wakeScanUntil: Date?
     private static let wakeScanDuration: TimeInterval = 30
+    private static let touchScanDuration: TimeInterval = 8
+
     /// When macOS last reported an unlock. Written on main, read on `queue`.
     private let unlockLock = NSLock()
     private var _lastUnlockAt = Date.distantPast
@@ -54,7 +60,14 @@ final class LockAgent {
     }
 
     private func start() {
-        log.notice("lock agent started for \(self.user, privacy: .public); camera: \(Self.cameraStatus, privacy: .public), accessibility: \(AccessibilityPermission.isGranted ? "granted" : "missing", privacy: .public)")
+        // Background helpers get App Nap and coalesced timers, which can delay wake detection
+        // by many seconds. This is latency-critical, so opt out (it doesn't keep the Mac awake).
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+            reason: "Detect lock screen wake for Face Unlock")
+        log.notice("lock agent started for \(self.user, privacy: .public); camera: \(Self.cameraStatus, privacy: .public), accessibility: \(AccessibilityPermission.isGranted ? "granted" : "missing", privacy: .public), start: \(LockSettings.startMode.rawValue, privacy: .public)")
+        scanner.prepare()
+
         let dnc = DistributedNotificationCenter.default()
         dnc.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
@@ -64,59 +77,67 @@ final class LockAgent {
             self.log.notice("screen locked (notification)\(self.sleptWhileLocked ? ", display asleep" : "", privacy: .public)")
         }
         dnc.addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
-            self?.log.notice("screen unlocked (notification)")
-            self?.lastUnlockAt = Date()
-            self?.lockedSince = nil
-            self?.lastSkipReason = nil
-            self?.sleptWhileLocked = false
-            self?.wakeScanUntil = nil
+            guard let self else { return }
+            self.log.notice("screen unlocked (notification)")
+            self.lastUnlockAt = Date()
+            self.lockedSince = nil
+            self.lastSkipReason = nil
+            self.sleptWhileLocked = false
+            self.wakeScanUntil = nil
         }
         let wnc = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification] {
-            wnc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.lastSleepAt = Date()
-                if ScreenLock.isLocked { self?.sleptWhileLocked = true }
+            wnc.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let self else { return }
+                self.lastSleepAt = Date()
+                if ScreenLock.isLocked { self.sleptWhileLocked = true }
+                self.log.notice("\(note.name == NSWorkspace.willSleepNotification ? "Mac going to sleep" : "display slept", privacy: .public) (notification)")
             }
         }
         wnc.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.woke("display woke")
+            self?.woke("display woke (notification)")
         }
         wnc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.woke("Mac woke from sleep")
+            self?.woke("Mac woke from sleep (notification)")
         }
         if ScreenLock.isLocked { lockedSince = Date() }
-        // Poll for activity while locked (wake notifications don't cover every case).
-        // Key presses are left out on purpose: they mean you're typing your password.
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            // Lid open and display wake don't always send a notification to a background
-            // helper, so also watch the display's sleep state directly.
-            let asleep = Self.displayAsleep
-            defer { self.displayWasAsleep = asleep }
-            if asleep { self.lastSleepAt = Date() }
-            if ScreenLock.isLocked {
-                if self.lockedSince == nil { self.lockedSince = Date() }
-                if asleep { self.sleptWhileLocked = true }
-                if self.displayWasAsleep && !asleep { self.woke("display woke (poll)") }
-                if let until = self.wakeScanUntil {
-                    if !self.userIsNotTyping() {
-                        self.log.notice("stopped scanning after wake: you started typing")
-                        self.wakeScanUntil = nil
-                    } else if Date() > until {
-                        self.log.notice("stopped scanning: 30 seconds after wake without a match")
-                        self.wakeScanUntil = nil
-                    } else if !self.attempting {
-                        self.consider(trigger: "retry after wake", wakeScan: true)
-                        return
-                    }
-                }
-                if let trigger = Self.recentActivity() { self.consider(trigger: trigger) }
-            } else {
-                self.lockedSince = nil
-                self.wakeScanUntil = nil
-            }
-        }
+        displayWasAsleep = Self.displayAsleep
+
+        // Poll as well: notifications don't always reach a background helper.
+        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
+        t.tolerance = 0.05
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
+
+    private func tick() {
+        let asleep = Self.displayAsleep
+        defer { displayWasAsleep = asleep }
+        if asleep != displayWasAsleep { log.notice("display \(asleep ? "asleep" : "awake", privacy: .public) (poll)") }
+        if asleep { lastSleepAt = Date() }
+
+        guard ScreenLock.isLocked else {
+            lockedSince = nil
+            wakeScanUntil = nil
+            return
+        }
+        if lockedSince == nil { lockedSince = Date() }
+        if asleep { sleptWhileLocked = true }
+        if displayWasAsleep && !asleep { woke("display woke (poll)") }
+
+        if let until = wakeScanUntil {
+            if Date() > until {
+                log.notice("stopped scanning: 30 seconds after wake without a match")
+                wakeScanUntil = nil
+            } else if !attempting {
+                consider(trigger: "retry after wake", wakeScan: true)
+            }
+            return
+        }
+        if let trigger = Self.recentActivity() { consider(trigger: trigger) }
+    }
+
+    static var displayAsleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
 
     private static let activityTypes: [(CGEventType, String)] = [
         (.mouseMoved, "mouse"), (.leftMouseDown, "click"), (.rightMouseDown, "click"),
@@ -124,31 +145,37 @@ final class LockAgent {
     ]
 
     private static func recentActivity() -> String? {
-        activityTypes.first { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0.0) < 1.5 }?.1
+        activityTypes.first { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0.0) < 1 }?.1
     }
-
-    static var displayAsleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
 
     /// The display or the Mac woke up while locked: scan without waiting for a touch.
     private func woke(_ trigger: String) {
-        guard ScreenLock.isLocked else { return }
         guard LockSettings.startMode == .onWake else {
             log.notice("\(trigger, privacy: .public): not scanning, set to start only when you touch the Mac")
             return
         }
-        guard sleptWhileLocked else {
-            log.notice("\(trigger, privacy: .public): not scanning, the display didn't sleep since the lock")
-            return
+        // Within the "require password after N minutes" grace period macOS reports a lock and
+        // then unlocks a moment after waking. Give it a beat, then check the lock right now.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self else { return }
+            guard ScreenLock.isLocked else {
+                self.log.notice("\(trigger, privacy: .public): screen isn't locked, not scanning")
+                return
+            }
+            guard self.sleptWhileLocked else {
+                self.log.notice("\(trigger, privacy: .public): not scanning, the display didn't sleep since the lock")
+                return
+            }
+            if self.wakeScanUntil == nil { self.log.notice("\(trigger, privacy: .public): scanning for up to 30 seconds") }
+            self.wakeScanUntil = Date().addingTimeInterval(Self.wakeScanDuration)
+            self.consider(trigger: trigger, wakeScan: true)
         }
-        if wakeScanUntil == nil { log.notice("\(trigger, privacy: .public): scanning for up to 30 seconds") }
-        wakeScanUntil = Date().addingTimeInterval(Self.wakeScanDuration)
-        consider(trigger: trigger, wakeScan: true)
     }
 
     private func consider(trigger: String, wakeScan: Bool = false) {
         if let reason = skipReason(wakeScan: wakeScan) {
             // Log each reason once per change, so a plain `log show` explains what happened
-            // without a line every second.
+            // without a line every tick.
             if reason != lastSkipReason { log.notice("not trying (\(trigger, privacy: .public)): \(reason, privacy: .public)") }
             lastSkipReason = reason
             return
@@ -156,8 +183,10 @@ final class LockAgent {
         lastSkipReason = nil
         attempting = true
         lastAttempt = Date()
+        let triggeredAt = Date()
+        let timeout = wakeScan ? max(1, (wakeScanUntil ?? triggeredAt).timeIntervalSince(triggeredAt)) : Self.touchScanDuration
         log.notice("attempt (\(trigger, privacy: .public))")
-        queue.async { [weak self] in self?.attempt() }
+        queue.async { [weak self] in self?.attempt(triggeredAt: triggeredAt, timeout: timeout) }
     }
 
     private func skipReason(wakeScan: Bool) -> String? {
@@ -168,9 +197,8 @@ final class LockAgent {
         // After a wake the display has been asleep since the lock, so neither wait applies.
         if !wakeScan {
             if Date().timeIntervalSince(since) <= 5 { return "locked less than 5 seconds ago" }
-            if Date().timeIntervalSince(lastAttempt) <= 15 { return "waiting 15 seconds after the last attempt" }
+            if Date().timeIntervalSince(lastAttempt) <= 3 { return "waiting 3 seconds after the last attempt" }
         }
-        if !userIsNotTyping() { return "you were typing" }
         if !AccessibilityPermission.isGranted { return "no Accessibility permission, so it can't type at the lock screen" }
         if AVCaptureDevice.authorizationStatus(for: .video) != .authorized {
             return "no camera permission (\(Self.cameraStatus)). Open Face Unlock and run Test Recognition to grant it"
@@ -188,45 +216,37 @@ final class LockAgent {
         }
     }
 
-    private func attempt() {
+    private func attempt(triggeredAt: Date, timeout: TimeInterval) {
         defer { DispatchQueue.main.async { self.attempting = false } }
         guard let password = LockKeychain.load(user: user) else {
             log.error("attempt stopped: no stored password, or the Keychain refused without a prompt")
             return
         }
-        let templates: [FaceTemplate]
-        let embedder: CoreMLFaceEmbedder
-        do {
-            templates = try TemplateStore(user: user).load()
-            embedder = try CoreMLFaceEmbedder()
-        } catch {
-            log.error("attempt stopped: can't load faces or model: \(String(describing: error), privacy: .public)")
-            return
-        }
-        var config = FaceUnlockConfig.load()
-        config.requireBlink = true      // always, at the lock screen
-        config.timeout = 8
+        let config = FaceUnlockConfig.load()
+        let (outcome, timings) = scanner.scan(
+            user: user, threshold: config.matchThreshold, requiredFrames: 2, timeout: timeout,
+            triggeredAt: triggeredAt,
+            shouldContinue: { ScreenLock.isLocked ? nil : "the screen was unlocked" })
+        log.notice("scan: \(outcome.description, privacy: .public); \(timings.description, privacy: .public)")
+        guard case .match = outcome else { return }
 
-        let outcome = FaceVerifier(config: config, embedder: embedder, templates: templates).run()
-        guard case .match(let score) = outcome else {
-            log.notice("attempt ended without a match: \(String(describing: outcome), privacy: .public)")
-            return
-        }
-        log.notice("face matched (score \(score, privacy: .public))")
+        // Don't type over you: wait until no key has been pressed for 2 seconds (up to 4 s).
+        let waitUntil = Date().addingTimeInterval(4)
+        while !userIsNotTyping() && Date() < waitUntil && ScreenLock.isLocked { Thread.sleep(forTimeInterval: 0.1) }
+        guard ScreenLock.isLocked else { log.notice("not typing: the screen was unlocked"); return }
+        guard userIsNotTyping() else { log.notice("not typing: you kept typing"); return }
 
-        // Re-check right before typing.
-        guard ScreenLock.isLocked, userIsNotTyping() else {
-            log.notice("not typing: the screen was unlocked or you started typing")
-            return
-        }
-        log.notice("typing the saved password")
+        log.notice("typing the saved password (\(String(format: "%.2f", Date().timeIntervalSince(triggeredAt)), privacy: .public)s after the trigger)")
         let unlockBefore = lastUnlockAt
         let typingStarted = Date()
+        clearPasswordField()
         type(password)
         let typingEnded = Date()
 
         // Did it work? If not, pause for good: a wrong stored password must never be retried.
-        Thread.sleep(forTimeInterval: 4)
+        let checkUntil = Date().addingTimeInterval(4)
+        while ScreenLock.isLocked && Date() < checkUntil { Thread.sleep(forTimeInterval: 0.1) }
+        Thread.sleep(forTimeInterval: 0.3)   // let the unlock notification arrive
         let unlockedAt = lastUnlockAt
         if ScreenLock.isLocked {
             LockSettings.pausedReason = "The saved password didn’t unlock your Mac. It may have changed. Set up lock screen unlock again to resume."
@@ -238,14 +258,31 @@ final class LockAgent {
         } else if unlockedAt < typingEnded {
             log.notice("unlocked by something else (Touch ID, Apple Watch or you) while typing")
         } else {
-            let ms = Int(unlockedAt.timeIntervalSince(typingEnded) * 1000)
             // loginwindow confirms the method in its own log: "Screen unlock succeeded using password".
-            log.notice("unlocked \(ms, privacy: .public) ms after the typed password was entered")
+            log.notice("unlocked \(Int(unlockedAt.timeIntervalSince(typingEnded) * 1000), privacy: .public) ms after the typed password was entered, \(String(format: "%.2f", unlockedAt.timeIntervalSince(triggeredAt)), privacy: .public)s after the trigger")
         }
     }
 
     private func userIsNotTyping() -> Bool {
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) > 2
+    }
+
+    private func postKey(_ code: CGKeyCode, flags: CGEventFlags = [], source: CGEventSource?) {
+        let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)
+        let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+        down?.flags = flags; up?.flags = flags
+        down?.post(tap: .cghidEventTap)
+        up?.post(tap: .cghidEventTap)
+    }
+
+    /// A key pressed to wake the screen can leave a character in the field; remove it so the
+    /// typed password isn't appended to it (which would fail and pause Face Unlock).
+    private func clearPasswordField() {
+        let source = CGEventSource(stateID: .hidSystemState)
+        postKey(0, flags: .maskCommand, source: source)   // Cmd-A
+        usleep(12_000)
+        postKey(51, source: source)                       // Delete
+        usleep(12_000)
     }
 
     /// Types text with Unicode key events (independent of keyboard layout), then Return.
@@ -261,8 +298,6 @@ final class LockAgent {
             up.post(tap: .cghidEventTap)
             usleep(12_000)
         }
-        let returnKey: CGKeyCode = 36
-        CGEvent(keyboardEventSource: source, virtualKey: returnKey, keyDown: true)?.post(tap: .cghidEventTap)
-        CGEvent(keyboardEventSource: source, virtualKey: returnKey, keyDown: false)?.post(tap: .cghidEventTap)
+        postKey(36, source: source)   // Return
     }
 }
