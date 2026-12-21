@@ -45,6 +45,10 @@ public struct ScoreResult: Codable, Sendable {
     public var threshold: Float
     public var blinkRequired: Bool
     public var blinked: Bool
+    public init(bestScore: Float, threshold: Float, blinkRequired: Bool, blinked: Bool) {
+        self.bestScore = bestScore; self.threshold = threshold
+        self.blinkRequired = blinkRequired; self.blinked = blinked
+    }
     public var wouldUnlock: Bool { bestScore >= threshold && (!blinkRequired || blinked) }
 }
 

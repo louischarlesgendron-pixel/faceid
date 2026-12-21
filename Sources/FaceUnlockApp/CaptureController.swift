@@ -27,7 +27,7 @@ final class CaptureController: ObservableObject {
         }
     }
 
-    static let segmentCount = 48
+    nonisolated static let segmentCount = 48
 
     @Published private(set) var segments = [Bool](repeating: false, count: segmentCount)
     @Published private(set) var hint: Hint = .starting
