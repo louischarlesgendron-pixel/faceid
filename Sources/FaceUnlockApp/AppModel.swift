@@ -16,6 +16,7 @@ final class AppModel: ObservableObject {
     @Published var requireBlink = true
     @Published var lockUnlockEnabled = false
     @Published var lockUnlockPaused: String?
+    @Published var lockStartMode: LockSettings.StartMode = .onWake
     /// The lock-screen helper shares the app's permissions; it can't ask for them while locked.
     @Published var lockUnlockMissingPermission: String?
     @Published var busy = false
@@ -39,6 +40,7 @@ final class AppModel: ObservableObject {
         modelInstalled = FileManager.default.fileExists(atPath: CoreMLFaceEmbedder.defaultModelURL.path)
         lockUnlockEnabled = LockAgentInstaller.isInstalled
         lockUnlockPaused = LockSettings.pausedReason
+        lockStartMode = LockSettings.startMode
         let cameraOK = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
         lockUnlockMissingPermission = !lockUnlockEnabled ? nil
             : !cameraOK ? "Camera"
@@ -64,6 +66,11 @@ final class AppModel: ObservableObject {
         try LockAgentInstaller.install()
         LockSettings.pausedReason = nil
         refresh()
+    }
+
+    func setLockStartMode(_ mode: LockSettings.StartMode) {
+        LockSettings.startMode = mode
+        lockStartMode = mode
     }
 
     func disableLockUnlock() {

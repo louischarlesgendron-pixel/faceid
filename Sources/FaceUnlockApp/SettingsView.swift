@@ -52,6 +52,17 @@ struct SettingsView: View {
                                      : "Experimental · types your saved password after a match")
                 }
                 .disabled(model.faces.isEmpty || !model.modelInstalled || model.busy)
+                if model.lockUnlockEnabled {
+                    Picker(selection: Binding(get: { model.lockStartMode }, set: { model.setLockStartMode($0) })) {
+                        Text("When the screen wakes").tag(LockSettings.StartMode.onWake)
+                        Text("Only when I touch the Mac").tag(LockSettings.StartMode.onTouch)
+                    } label: {
+                        RowLabel(icon: "camera.viewfinder", color: .teal, title: "Start scanning",
+                                 subtitle: model.lockStartMode == .onWake
+                                    ? "Opening the lid or waking the display starts the camera for up to 30 seconds"
+                                    : "Move the mouse, tap the trackpad or press Shift to start")
+                    }
+                }
                 if let missing = model.lockUnlockMissingPermission {
                     WarningRow(title: "Lock screen unlock needs \(missing) access",
                                detail: "The helper can’t ask for it while your Mac is locked. Allow it now.") {

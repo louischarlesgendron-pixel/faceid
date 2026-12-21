@@ -15,6 +15,19 @@ enum LockSettings {
         get { defaults.string(forKey: pausedKey) }
         set { defaults.set(newValue, forKey: pausedKey) }
     }
+
+    enum StartMode: String, CaseIterable { case onWake = "wake", onTouch = "touch" }
+    static let startModeKey = "lockUnlockStartMode"
+
+    /// When the helper starts scanning by itself. Read fresh on every decision, so the app's
+    /// change applies without restarting the helper.
+    static var startMode: StartMode {
+        get {
+            defaults.synchronize()
+            return defaults.string(forKey: startModeKey).flatMap(StartMode.init) ?? .onWake
+        }
+        set { defaults.set(newValue.rawValue, forKey: startModeKey) }
+    }
 }
 
 /// The Mac login password, kept in the login keychain. Only this app can read it without a prompt.
