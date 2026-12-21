@@ -34,10 +34,9 @@ struct EnrollSheet: View {
         case .intro:
             VStack(spacing: 18) {
                 Spacer()
-                Image(systemName: "faceid")
-                    .font(.system(size: 88, weight: .thin))
+                FaceGlyph(lineScale: 0.8)
+                    .frame(width: 96, height: 96)
                     .foregroundStyle(.green)
-                    .symbolRenderingMode(.hierarchical)
                 Text("Set Up Face Unlock").font(.title).bold()
                 Text("Position your face in the circle, then move your head slowly to complete it. Good, even lighting works best.")
                     .multilineTextAlignment(.center)
