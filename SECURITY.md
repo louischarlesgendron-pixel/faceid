@@ -34,7 +34,8 @@ macOS authorization database, so Touch ID, Apple Watch and the password field ar
 
 How it works: a LaunchAgent runs the app binary with `--lock-agent` in your session. When the
 screen has been locked for over 5 seconds and the display wakes or the mouse moves, it runs the
-same verifier as sudo (blink always required, 8 s limit). On a match it reads your login password
+same face check as sudo. It follows the "Require a blink" setting, which is on by default; with
+it off, a photo of your face could unlock the Mac, so it asks for 3 matching frames instead of 2. On a match it reads your login password
 from the login Keychain and types it into the lock screen with Accessibility, then presses Return.
 
 What this costs:

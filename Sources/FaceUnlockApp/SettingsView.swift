@@ -91,7 +91,11 @@ struct SettingsView: View {
                 }
                 Toggle(isOn: Binding(get: { model.requireBlink }, set: { model.setRequireBlink($0) })) {
                     RowLabel(icon: "eye", color: .purple, title: "Require a blink",
-                             subtitle: "Stops a printed photo from working")
+                             subtitle: "Stops a photo of you from working")
+                }
+                if !model.requireBlink && model.lockUnlockEnabled {
+                    WarningRow(title: "Blink check is off",
+                               detail: "Without a blink, a photo of your face could unlock your Mac.") { EmptyView() }
                 }
                 HStack {
                     Spacer()

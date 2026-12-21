@@ -122,7 +122,7 @@ struct LockSetupSheet: View {
                 .font(.system(size: 72)).foregroundStyle(.white, .green)
                 .symbolEffect(.bounce, value: step == .done)
             Text("Lock Screen Unlock Is On").font(.title2).bold()
-            Text("Lock your Mac, wait a few seconds, then wake it and look at the camera. Blink once. Touch ID and your password still work as usual.")
+            Text("Lock your Mac, wait a few seconds, then wake it and look at the camera. Blink once if “Require a blink” is on (the default). Touch ID and your password still work as usual.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
         }
         .padding(.top, 40)

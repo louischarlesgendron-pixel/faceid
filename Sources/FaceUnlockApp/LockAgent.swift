@@ -243,7 +243,8 @@ final class LockAgent {
         }
         let config = FaceUnlockConfig.load()
         let (outcome, timings) = scanner.scan(
-            user: user, threshold: config.matchThreshold, requiredFrames: 2,
+            user: user, threshold: config.matchThreshold, // Without a blink, ask for one more matching frame as a small extra guard.
+            requiredFrames: config.requireBlink ? 2 : 3,
             requireBlink: config.requireBlink, timeout: timeout,
             triggeredAt: triggeredAt,
             shouldContinue: { ScreenLock.isLocked ? nil : "the screen was unlocked" })
