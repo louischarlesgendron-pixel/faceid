@@ -93,14 +93,18 @@ final class LockIndicator {
                 ZStack {
                     switch model.state {
                     case .scanning:
-                        Image(systemName: "faceid")
-                            .symbolEffect(.pulse, options: .repeating)
+                        FaceGlyph(lineScale: 0.9)
+                            .frame(width: 48, height: 48)
+                            .opacity(pulse ? 0.45 : 1)
+                            .animation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: pulse)
+                            .onAppear { pulse = true }
                     case .matched:
                         Image(systemName: "checkmark.circle")
                             .foregroundStyle(.green)
                             .transition(.scale.combined(with: .opacity))
                     case .failed:
-                        Image(systemName: "faceid")
+                        FaceGlyph(lineScale: 0.9)
+                            .frame(width: 48, height: 48)
                             .foregroundStyle(.secondary)
                     }
                 }

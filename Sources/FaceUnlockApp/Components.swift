@@ -89,13 +89,22 @@ struct ScannerView: View {
 
 /// Rounded-square icon in the style of System Settings panes.
 struct SettingsIcon: View {
-    let systemName: String
+    var systemName: String = ""
+    /// Shows the Face Unlock glyph instead of an SF Symbol.
+    var glyph: Bool = false
     var color: Color = .green
     var size: CGFloat = 20
 
     var body: some View {
-        Image(systemName: systemName)
-            .font(.system(size: size * 0.6, weight: .semibold))
+        Group {
+            if glyph {
+                FaceGlyph(ticks: size < 32 ? 16 : 28, lineScale: size < 32 ? 1.3 : 1)
+                    .frame(width: size * 0.72, height: size * 0.72)
+            } else {
+                Image(systemName: systemName)
+                    .font(.system(size: size * 0.6, weight: .semibold))
+            }
+        }
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(

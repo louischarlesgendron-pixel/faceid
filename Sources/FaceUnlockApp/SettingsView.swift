@@ -151,7 +151,7 @@ struct SettingsView: View {
 private struct HeaderView: View {
     var body: some View {
         VStack(spacing: 10) {
-            SettingsIcon(systemName: "faceid", color: .green, size: 64)
+            SettingsIcon(glyph: true, color: .green, size: 64)
             Text("Face Unlock").font(.title2).bold()
             Text("Use your Mac’s camera to approve requests with your face, alongside Touch ID and your password.")
                 .font(.callout)
@@ -197,8 +197,8 @@ private struct FaceTile: View {
                     .fill(Color.green.gradient)
                     .frame(width: 64, height: 64)
                     .overlay(
-                        Image(systemName: "faceid")
-                            .font(.system(size: 30, weight: .regular))
+                        FaceGlyph()
+                            .frame(width: 36, height: 36)
                             .foregroundStyle(.white)
                     )
                 Button(action: onRemove) {
