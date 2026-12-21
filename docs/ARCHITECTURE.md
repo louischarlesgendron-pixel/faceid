@@ -49,4 +49,4 @@ Researched December 2026. Three routes, none shipped yet:
 3. **Wait for Apple**: file an enhancement request for a supported third-party biometric
    hook, as DTS suggests.
 
-Route 2 is the most likely next step, behind an explicit opt-in.
+Route 2 is implemented as an opt-in experiment (December 2026). See SECURITY.md.

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-@main
+
 struct FaceUnlockApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel()

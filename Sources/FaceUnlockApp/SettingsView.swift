@@ -6,6 +6,7 @@ struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @State private var showEnroll = false
     @State private var showTest = false
+    @State private var showLockSetup = false
     @State private var pendingRemoval: FaceSummary?
 
     var body: some View {
@@ -44,10 +45,18 @@ struct SettingsView: View {
                 }
                 .disabled(!model.moduleInstalled || model.faces.isEmpty || model.busy)
 
-                Toggle(isOn: .constant(false)) {
-                    RowLabel(icon: "lock", color: .blue, title: "Unlocking your Mac", subtitle: "Coming in a later version")
+                Toggle(isOn: Binding(get: { model.lockUnlockEnabled },
+                                     set: { on in if on { showLockSetup = true } else { model.disableLockUnlock() } })) {
+                    RowLabel(icon: "lock", color: .blue, title: "Unlocking your Mac",
+                             subtitle: model.lockUnlockPaused != nil ? "Paused: the saved password didn’t work"
+                                     : "Experimental · types your saved password after a match")
                 }
-                .disabled(true)
+                .disabled(model.faces.isEmpty || !model.modelInstalled || model.busy)
+                if let reason = model.lockUnlockPaused {
+                    WarningRow(title: "Lock screen unlock is paused", detail: reason) {
+                        Button("Set Up Again…") { showLockSetup = true }
+                    }
+                }
             } header: {
                 Text("Use Face Unlock For")
             } footer: {
@@ -95,6 +104,7 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showEnroll) { EnrollSheet() }
         .sheet(isPresented: $showTest) { TestSheet() }
+        .sheet(isPresented: $showLockSetup, onDismiss: { model.refresh() }) { LockSetupSheet() }
         .confirmationDialog("Remove “\(pendingRemoval?.label ?? "")”?", isPresented: Binding(
             get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let f = pendingRemoval { model.remove(f) } }

@@ -27,6 +27,29 @@
 | Hard timeout (default 4 s, max 10 s) | A hung camera never stalls the prompt |
 | Dev embedder can't be used by the PAM path | The insecure fallback can't silently become your auth |
 
+## Lock screen unlock (experimental, opt-in)
+
+Turned on from the app. It does **not** use an authorization plugin and does not change the
+macOS authorization database, so Touch ID, Apple Watch and the password field are untouched.
+
+How it works: a LaunchAgent runs the app binary with `--lock-agent` in your session. When the
+screen has been locked for over 5 seconds and the display wakes or the mouse moves, it runs the
+same verifier as sudo (blink always required, 8 s limit). On a match it reads your login password
+from the login Keychain and types it into the lock screen with Accessibility, then presses Return.
+
+What this costs:
+- **Your login password is stored** in the login Keychain, readable by this app without a prompt.
+  Anyone who passes the face check, including with a video of you, gets in.
+- The helper runs as you, so your face templates get a read ACL for your account only
+  (`chmod +a "<you> allow read"`). Writing them still needs root.
+- Malware already running as you and holding Accessibility could also type, but it could do far
+  worse anyway.
+
+Safeguards: never types while you've pressed a key in the last 2 s; never within 5 s of locking;
+if the typed password doesn't unlock the screen it pauses itself until you set it up again, so a
+changed password can't trigger account lockout; turning the switch off removes the LaunchAgent and
+deletes the stored password.
+
 ## Things still to harden
 
 - Templates are stored as plain embeddings. They are root-only, but encrypting them with a

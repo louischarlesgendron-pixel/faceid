@@ -13,6 +13,8 @@ final class AppModel: ObservableObject {
     @Published var modelInstalled = false
     @Published var strictness: FaceUnlockConfig.Strictness = .standard
     @Published var requireBlink = true
+    @Published var lockUnlockEnabled = false
+    @Published var lockUnlockPaused: String?
     @Published var busy = false
     @Published var errorMessage: String?
 
@@ -32,6 +34,8 @@ final class AppModel: ObservableObject {
         helperInstalled = Privileged.helperInstalled
         moduleInstalled = SudoIntegration.moduleInstalled
         modelInstalled = FileManager.default.fileExists(atPath: CoreMLFaceEmbedder.defaultModelURL.path)
+        lockUnlockEnabled = LockAgentInstaller.isInstalled
+        lockUnlockPaused = LockSettings.pausedReason
         let cfg = FaceUnlockConfig.load()
         strictness = ModelProfile.installed().nearest(to: cfg.matchThreshold)
         requireBlink = cfg.requireBlink
@@ -42,6 +46,24 @@ final class AppModel: ObservableObject {
     func setSudo(_ on: Bool) {
         perform(on ? ["enable-sudo"] : ["disable-sudo"],
                 prompt: on ? "Face Unlock wants to let your face approve sudo." : "Face Unlock wants to stop using your face for sudo.")
+    }
+
+    // MARK: Lock screen (experimental)
+
+    /// Lets the helper (running as you) read your face templates, then starts it.
+    func enableLockUnlock() async throws {
+        _ = try await Privileged.run(["grant-read", "--user", user],
+                                     prompt: "Face Unlock wants to let its lock-screen helper read your saved face.")
+        try LockAgentInstaller.install()
+        LockSettings.pausedReason = nil
+        refresh()
+    }
+
+    func disableLockUnlock() {
+        LockAgentInstaller.remove()
+        LockKeychain.delete(user: user)
+        LockSettings.pausedReason = nil
+        refresh()
     }
 
     func setStrictness(_ s: FaceUnlockConfig.Strictness) {

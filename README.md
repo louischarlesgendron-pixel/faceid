@@ -30,7 +30,8 @@ alternative to Touch ID or your password.
 |---|---|
 | `sudo` in Terminal | **v0.1** (PAM module, untested on hardware yet) |
 | Other PAM prompts (`su`, `login` in Terminal) | Possible with the same module, not enabled by default |
-| Lock screen and login window | **Not yet.** See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#lock-screen) |
+| Lock screen (already logged in) | **Experimental, opt-in.** Types your Keychain-stored password after a face match. See [SECURITY.md](SECURITY.md) |
+| Login window after restart | Not planned (FileVault needs the real password) |
 | System dialogs (System Settings, installer) | Not planned. Those go through SecurityAgent, not PAM |
 
 The lock screen is the hard part. Apple's only hook for it, authorization plugins, is

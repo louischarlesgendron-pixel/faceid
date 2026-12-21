@@ -164,6 +164,15 @@ case "score":
         print(String(decoding: try JSONEncoder().encode(result), as: UTF8.self))
     } catch { fail(String(describing: error)) }
 
+case "grant-read":
+    // Re-save so the user-read ACL is applied to templates made before it existed.
+    requireRoot()
+    do {
+        let store = TemplateStore(user: targetUser())
+        try store.save(try store.load())
+        print("Done.")
+    } catch { fail(String(describing: error)) }
+
 case "enable-sudo":
     requireRoot()
     do { try SudoIntegration.enable(); print("Face Unlock is on for sudo.") } catch { fail(String(describing: error)) }

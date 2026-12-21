@@ -94,10 +94,21 @@ public struct TemplateStore {
         let data = try JSONEncoder().encode(templates)
         try data.write(to: url, options: [.atomic])
         try fm.setAttributes([.posixPermissions: 0o600, .ownerAccountID: 0, .groupOwnerAccountID: 0], ofItemAtPath: url.path)
+        // Let this one user (not others, not anyone else in "staff") READ their own templates,
+        // so the lock-screen helper running as them can match. Writing still needs root.
+        Self.grantRead(to: user, path: url.path)
 
         let index = templates.map { FaceSummary(id: $0.id, label: $0.label, createdAt: $0.createdAt, frames: $0.embeddings.count) }
         try JSONEncoder.iso.encode(index).write(to: indexURL, options: [.atomic])
         try fm.setAttributes([.posixPermissions: 0o644, .ownerAccountID: 0, .groupOwnerAccountID: 0], ofItemAtPath: indexURL.path)
+    }
+
+    static func grantRead(to user: String, path: String) {
+        guard user != "root", user.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil else { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/chmod")
+        p.arguments = ["+a", "\(user) allow read", path]
+        try? p.run(); p.waitUntilExit()
     }
 
     public static func checkOwnership(_ url: URL) throws {
