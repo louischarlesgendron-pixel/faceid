@@ -1,12 +1,15 @@
 import AppKit
 import SwiftUI
+import os
 
 /// A small Face ID–style badge shown over the lock screen while a scan runs.
 ///
 /// It's a borderless, non-activating panel that can't become key and ignores the mouse, so it
 /// never takes focus from the password field and never gets in the way of Touch ID. It asks to be
-/// visible without login and sits just above the lock screen's shield window. If macOS refuses to
-/// draw it there, nothing else changes: the scan and unlock work the same.
+/// visible without login. A normal window level isn't enough on macOS 26 and later: the lock
+/// screen lives in its own space, so the panel is moved into a private SkyLight space with an
+/// absolute level above it. If macOS refuses, nothing else changes: the scan and unlock work
+/// the same.
 final class LockIndicator {
     enum State { case scanning, matched, failed }
 
@@ -37,6 +40,11 @@ final class LockIndicator {
         if state != .scanning { hide(after: state == .matched ? 1.0 : 0.8) }
     }
 
+    /// Create the panel and its space now, before any lock: windows made later may be blocked.
+    func prepare() {
+        if panel == nil { panel = makePanel() }
+    }
+
     func hide(after delay: TimeInterval = 0) {
         hideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -61,6 +69,10 @@ final class LockIndicator {
         panel.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()) + 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.contentView = NSHostingView(rootView: Badge(model: model))
+        // The window needs a number before it can join the space.
+        panel.orderFrontRegardless()
+        panel.orderOut(nil)
+        LockScreenSpace.shared.add(panel)
         return panel
     }
 
@@ -110,5 +122,43 @@ final class LockIndicator {
             case .failed: return "Not recognized"
             }
         }
+    }
+}
+
+/// A private SkyLight space that sits above the lock screen. Loaded with dlsym so a missing
+/// symbol on a future macOS only means no badge, never a crash.
+private final class LockScreenSpace {
+    static let shared = LockScreenSpace()
+
+    private typealias MainConnection = @convention(c) () -> Int32
+    private typealias SpaceCreate = @convention(c) (Int32, Int32, CFDictionary?) -> UInt64
+    private typealias SetLevel = @convention(c) (Int32, UInt64, Int32) -> Int32
+    private typealias ShowSpaces = @convention(c) (Int32, CFArray) -> Int32
+    private typealias AddWindows = @convention(c) (Int32, UInt64, CFArray, Int32) -> Int32
+
+    private let log = Logger(subsystem: "dev.faceid.FaceUnlock", category: "lockagent")
+    private var connection: Int32 = 0
+    private var space: UInt64 = 0
+    private var addWindows: AddWindows?
+
+    private init() {
+        guard let h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
+              let main = dlsym(h, "SLSMainConnectionID"), let create = dlsym(h, "SLSSpaceCreate"),
+              let level = dlsym(h, "SLSSpaceSetAbsoluteLevel"), let show = dlsym(h, "SLSShowSpaces"),
+              let add = dlsym(h, "SLSSpaceAddWindowsAndRemoveFromSpaces") else {
+            log.error("lock screen badge: SkyLight space functions not found")
+            return
+        }
+        connection = unsafeBitCast(main, to: MainConnection.self)()
+        space = unsafeBitCast(create, to: SpaceCreate.self)(connection, 1, nil)
+        _ = unsafeBitCast(level, to: SetLevel.self)(connection, space, 400)
+        _ = unsafeBitCast(show, to: ShowSpaces.self)(connection, [NSNumber(value: space)] as CFArray)
+        addWindows = unsafeBitCast(add, to: AddWindows.self)
+        log.notice("lock screen badge: space \(self.space, privacy: .public) ready")
+    }
+
+    func add(_ window: NSWindow) {
+        guard let addWindows, space != 0, window.windowNumber > 0 else { return }
+        _ = addWindows(connection, space, [NSNumber(value: window.windowNumber)] as CFArray, 7)
     }
 }

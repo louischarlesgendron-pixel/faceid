@@ -67,6 +67,7 @@ final class LockAgent {
     private func start() {
         log.notice("lock agent started for \(self.user, privacy: .public); camera: \(Self.cameraStatus, privacy: .public), accessibility: \(AccessibilityPermission.isGranted ? "granted" : "missing", privacy: .public), start: \(LockSettings.startMode.rawValue, privacy: .public)")
         scanner.prepare()
+        indicator.prepare()
 
         let dnc = DistributedNotificationCenter.default()
         dnc.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
@@ -87,7 +88,7 @@ final class LockAgent {
             self.sleptWhileLocked = false
             self.wakeScanUntil = nil
             self.stopWatching()
-            self.indicator.hide(after: 0.3)
+            self.indicator.hide(after: 0.8)   // let the green check be seen
         }
         let wnc = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification] {
