@@ -54,13 +54,18 @@ struct SettingsView: View {
                 .disabled(model.faces.isEmpty || !model.modelInstalled || model.busy)
                 if model.lockUnlockEnabled {
                     Picker(selection: Binding(get: { model.lockStartMode }, set: { model.setLockStartMode($0) })) {
+                        Text("When the screen locks or wakes").tag(LockSettings.StartMode.onLock)
                         Text("When the screen wakes").tag(LockSettings.StartMode.onWake)
                         Text("Only when I touch the Mac").tag(LockSettings.StartMode.onTouch)
                     } label: {
                         RowLabel(icon: "camera.viewfinder", color: .teal, title: "Start scanning",
-                                 subtitle: model.lockStartMode == .onWake
-                                    ? "Opening the lid or waking the display starts the camera for up to 30 seconds"
-                                    : "Move the mouse, tap the trackpad or press Shift to start")
+                                 subtitle: {
+                                     switch model.lockStartMode {
+                                     case .onLock: return "Locking with the power button or waking the Mac starts the camera"
+                                     case .onWake: return "Waking the Mac starts the camera. After locking with the screen on, touch the Mac"
+                                     case .onTouch: return "Move the mouse, tap the trackpad or press Shift to start"
+                                     }
+                                 }())
                     }
                 }
                 if let missing = model.lockUnlockMissingPermission {

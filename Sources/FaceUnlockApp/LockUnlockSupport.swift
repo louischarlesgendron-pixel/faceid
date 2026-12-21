@@ -16,7 +16,7 @@ enum LockSettings {
         set { defaults.set(newValue, forKey: pausedKey) }
     }
 
-    enum StartMode: String, CaseIterable { case onWake = "wake", onTouch = "touch" }
+    enum StartMode: String, CaseIterable { case onLock = "lock", onWake = "wake", onTouch = "touch" }
     static let startModeKey = "lockUnlockStartMode"
 
     /// When the helper starts scanning by itself. Read fresh on every decision, so the app's
