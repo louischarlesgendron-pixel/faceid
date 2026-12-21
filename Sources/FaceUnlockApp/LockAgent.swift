@@ -35,6 +35,13 @@ final class LockAgent {
     private var attempting = false
     private var timer: Timer?
     private var lastSkipReason: String?
+    /// When macOS last reported an unlock. Written on main, read on `queue`.
+    private let unlockLock = NSLock()
+    private var _lastUnlockAt = Date.distantPast
+    private var lastUnlockAt: Date {
+        get { unlockLock.lock(); defer { unlockLock.unlock() }; return _lastUnlockAt }
+        set { unlockLock.lock(); _lastUnlockAt = newValue; unlockLock.unlock() }
+    }
 
     private func start() {
         log.notice("lock agent started for \(self.user, privacy: .public); camera: \(Self.cameraStatus, privacy: .public), accessibility: \(AccessibilityPermission.isGranted ? "granted" : "missing", privacy: .public)")
@@ -45,6 +52,7 @@ final class LockAgent {
         }
         dnc.addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
             self?.log.notice("screen unlocked (notification)")
+            self?.lastUnlockAt = Date()
             self?.lockedSince = nil
             self?.lastSkipReason = nil
         }
@@ -52,17 +60,26 @@ final class LockAgent {
             self?.consider(trigger: "display wake")
         }
         if ScreenLock.isLocked { lockedSince = Date() }
-        // Poll for mouse movement while locked (wake notifications don't cover every case).
+        // Poll for activity while locked (wake notifications don't cover every case).
+        // Key presses are left out on purpose: they mean you're typing your password.
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self else { return }
             if ScreenLock.isLocked {
                 if self.lockedSince == nil { self.lockedSince = Date() }
-                let moved = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .mouseMoved)
-                if moved < 1.5 { self.consider(trigger: "mouse") }
+                if let trigger = Self.recentActivity() { self.consider(trigger: trigger) }
             } else {
                 self.lockedSince = nil
             }
         }
+    }
+
+    private static let activityTypes: [(CGEventType, String)] = [
+        (.mouseMoved, "mouse"), (.leftMouseDown, "click"), (.rightMouseDown, "click"),
+        (.scrollWheel, "scroll or trackpad"), (.flagsChanged, "modifier key"),
+    ]
+
+    private static func recentActivity() -> String? {
+        activityTypes.first { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0.0) < 1.5 }?.1
     }
 
     private func consider(trigger: String) {
@@ -137,15 +154,27 @@ final class LockAgent {
             return
         }
         log.notice("typing the saved password")
+        let unlockBefore = lastUnlockAt
+        let typingStarted = Date()
         type(password)
+        let typingEnded = Date()
 
         // Did it work? If not, pause for good: a wrong stored password must never be retried.
         Thread.sleep(forTimeInterval: 4)
+        let unlockedAt = lastUnlockAt
         if ScreenLock.isLocked {
             LockSettings.pausedReason = "The saved password didn’t unlock your Mac. It may have changed. Set up lock screen unlock again to resume."
             log.error("typed password did not unlock; pausing")
+        } else if unlockedAt == unlockBefore {
+            log.notice("unlocked, but macOS sent no unlock notification, so the method is unknown")
+        } else if unlockedAt < typingStarted {
+            log.notice("unlocked by something else (Touch ID, Apple Watch or you) before typing started")
+        } else if unlockedAt < typingEnded {
+            log.notice("unlocked by something else (Touch ID, Apple Watch or you) while typing")
         } else {
-            log.notice("unlocked")
+            let ms = Int(unlockedAt.timeIntervalSince(typingEnded) * 1000)
+            // loginwindow confirms the method in its own log: "Screen unlock succeeded using password".
+            log.notice("unlocked \(ms, privacy: .public) ms after the typed password was entered")
         }
     }
 
