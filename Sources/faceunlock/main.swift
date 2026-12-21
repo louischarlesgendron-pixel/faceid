@@ -108,7 +108,11 @@ case "install-model":
         chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
         chmod.arguments = ["-R", "a+rX", dest.path]
         try chmod.run(); chmod.waitUntilExit()
-        print("Installed model at \(dest.path). Re-enroll your faces: templates from another model are ignored.")
+        // Reset the threshold to this model's "standard" value: cosine scales differ between models.
+        var cfg = config
+        cfg.matchThreshold = ModelProfile.installed().standard
+        try cfg.save()
+        print("Installed model at \(dest.path) (standard threshold \(cfg.matchThreshold)). Re-enroll your faces: templates from another model are ignored.")
     } catch { fail(String(describing: error)) }
 
 case "verify", "test":
@@ -175,7 +179,7 @@ case "set":
     switch (args[1], args[2]) {
     case ("strictness", let v):
         guard let s = FaceUnlockConfig.Strictness(rawValue: v) else { fail("strictness must be relaxed, standard or strict") }
-        cfg.matchThreshold = s.threshold
+        cfg.matchThreshold = ModelProfile.installed().threshold(s)
     case ("blink", "on"): cfg.requireBlink = true
     case ("blink", "off"): cfg.requireBlink = false
     default: fail("unknown setting")

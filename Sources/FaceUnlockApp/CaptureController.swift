@@ -122,9 +122,11 @@ private final class Worker: @unchecked Sendable {
         switch analyzer.analyze(buffer) {
         case .noFace: send(Update(faceVisible: false, hint: .lookAtCamera))
         case .multipleFaces: send(Update(faceVisible: false, hint: .oneFace))
-        case .face(let face):
+        case .face(let face) where face.aligned:
             if face.relativeSize < 0.18 { send(Update(faceVisible: true, hint: .moveCloser)); return }
             mode == .enroll ? enroll(face) : test(face)
+        case .face:
+            send(Update(faceVisible: true, hint: .lookAtCamera))
         }
     }
 

@@ -33,7 +33,7 @@ final class AppModel: ObservableObject {
         moduleInstalled = SudoIntegration.moduleInstalled
         modelInstalled = FileManager.default.fileExists(atPath: CoreMLFaceEmbedder.defaultModelURL.path)
         let cfg = FaceUnlockConfig.load()
-        strictness = .nearest(to: cfg.matchThreshold)
+        strictness = ModelProfile.installed().nearest(to: cfg.matchThreshold)
         requireBlink = cfg.requireBlink
     }
 

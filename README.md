@@ -87,11 +87,11 @@ Adding or removing a face always needs `sudo`, so it needs your password or Touc
 `sudo` runs inside Terminal (or iTerm, etc.), so macOS asks *that app* for camera access the
 first time. Allow it in System Settings > Privacy & Security > Camera.
 
-## No face model is bundled
+## Face model
 
 Apple's Vision framework finds faces but does not tell people apart. Identity needs a
-face-embedding model. Good ones exist, but most are trained on datasets with research-only
-licences, so this repo ships none and lets you install one. See [docs/MODELS.md](docs/MODELS.md).
+face-embedding model. `./Support/get-model.sh` downloads OpenCV's Apache-2.0 SFace model and
+converts it to Core ML. See [docs/MODELS.md](docs/MODELS.md).
 
 For development only, `FACEUNLOCK_ALLOW_DEV_EMBEDDER=1 sudo -E faceunlock enroll` uses
 Apple's generic image feature print instead. It is not a face recognizer, and the PAM path

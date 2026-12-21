@@ -38,12 +38,9 @@ public struct FaceUnlockConfig: Codable, Sendable {
         try fm.setAttributes([.posixPermissions: 0o644, .ownerAccountID: 0, .groupOwnerAccountID: 0], ofItemAtPath: Self.configURL.path)
     }
 
-    /// Named presets the app shows instead of a raw number.
+    /// Named presets the app shows instead of a raw number. The actual thresholds
+    /// come from the installed model's ModelProfile.
     public enum Strictness: String, CaseIterable, Codable, Sendable {
         case relaxed, standard, strict
-        public var threshold: Float { switch self { case .relaxed: 0.72; case .standard: 0.80; case .strict: 0.88 } }
-        public static func nearest(to t: Float) -> Strictness {
-            allCases.min(by: { abs($0.threshold - t) < abs($1.threshold - t) })!
-        }
     }
 }

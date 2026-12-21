@@ -47,7 +47,7 @@ public final class FaceVerifier {
 
         do {
             try camera.start { [config, embedder, templates] buffer in
-                guard case .face(let face) = analyzer.analyze(buffer) else {
+                guard case .face(let face) = analyzer.analyze(buffer), face.aligned else {
                     state.lock(); streak = 0; state.unlock(); return
                 }
                 guard let probe = try? embedder.embed(face.crop) else { return }
@@ -103,6 +103,8 @@ public final class FaceEnroller {
             switch analyzer.analyze(buffer) {
             case .noFace: progress(.needFace)
             case .multipleFaces: progress(.multipleFaces)
+            case .face(let face) where !face.aligned:
+                progress(.needFace)
             case .face(let face):
                 // Space captures out so the user can turn their head slightly between them.
                 guard Date().timeIntervalSince(lastCapture) > 0.25,

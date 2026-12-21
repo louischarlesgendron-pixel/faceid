@@ -17,6 +17,7 @@ public enum EmbedderError: Error { case noOutput, modelMissing(URL) }
 /// No model ships with this repo; see docs/MODELS.md for options and licences.
 public final class CoreMLFaceEmbedder: FaceEmbedder {
     public let identifier: String
+    public let profile: ModelProfile
     private let request: VNCoreMLRequest
 
     public static let defaultModelURL = FaceUnlockConfig.storeDirectory.appendingPathComponent("FaceEmbedding.mlmodelc")
@@ -29,7 +30,10 @@ public final class CoreMLFaceEmbedder: FaceEmbedder {
         let vnModel = try VNCoreMLModel(for: model)
         request = VNCoreMLRequest(model: vnModel)
         request.imageCropAndScaleOption = .scaleFill
-        identifier = "coreml:" + compiledModelURL.lastPathComponent
+        let meta = model.modelDescription.metadata[.creatorDefinedKey] as? [String: String] ?? [:]
+        // Templates are tied to this id, so swapping models never mixes incompatible embeddings.
+        identifier = "coreml:" + (meta["faceunlock.model.id"] ?? compiledModelURL.lastPathComponent)
+        profile = ModelProfile(metadata: meta)
     }
 
     public func embed(_ face: CGImage) throws -> [Float] {
@@ -63,5 +67,38 @@ public enum Embedders {
             FileHandle.standardError.write(Data("warning: no face model at \(url.path); using the insecure dev fallback\n".utf8))
             return FeaturePrintEmbedder()
         }
+    }
+}
+
+/// Per-model match thresholds, read from the Core ML model's metadata
+/// (keys faceunlock.threshold.relaxed / standard / strict). Cosine scales differ a lot between models.
+public struct ModelProfile: Sendable {
+    public var relaxed: Float
+    public var standard: Float
+    public var strict: Float
+
+    public static let fallback = ModelProfile(relaxed: 0.72, standard: 0.80, strict: 0.88)
+
+    public init(relaxed: Float, standard: Float, strict: Float) {
+        self.relaxed = relaxed; self.standard = standard; self.strict = strict
+    }
+
+    init(metadata: [String: String]) {
+        func f(_ k: String) -> Float? { metadata["faceunlock.threshold.\(k)"].flatMap(Float.init) }
+        let fb = ModelProfile.fallback
+        self.init(relaxed: f("relaxed") ?? fb.relaxed, standard: f("standard") ?? fb.standard, strict: f("strict") ?? fb.strict)
+    }
+
+    /// Profile of the installed model, or the fallback when none is installed.
+    public static func installed() -> ModelProfile {
+        (try? CoreMLFaceEmbedder())?.profile ?? .fallback
+    }
+
+    public func threshold(_ s: FaceUnlockConfig.Strictness) -> Float {
+        switch s { case .relaxed: relaxed; case .standard: standard; case .strict: strict }
+    }
+
+    public func nearest(to t: Float) -> FaceUnlockConfig.Strictness {
+        FaceUnlockConfig.Strictness.allCases.min { abs(threshold($0) - t) < abs(threshold($1) - t) }!
     }
 }
