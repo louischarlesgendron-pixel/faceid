@@ -49,8 +49,8 @@ a green check when it recognizes you.
 | | |
 |---|---|
 | 🔓 **Lock screen** | Opt-in. After a match it types your password, stored in your login Keychain, into the lock screen. Touch ID and typing your password keep working as before. |
-| ⌨️ **`sudo` in Terminal** | Opt-in. A small PAM module tries your face first, then falls back to Touch ID and your password. |
-| 👁️ **Blink check** | On by default. Stops a printed photo of you from working. |
+| ⌨️ **`sudo` in Terminal** | Opt-in. A small PAM module tries your face first, then asks you to approve the command. Otherwise it falls back to Touch ID and your password. |
+| 👁️ **Blink check** | On by default. A still photo of you isn't enough on its own. |
 | 🔒 **On-device** | The camera, the face data and the matching never leave your Mac. Face data is stored in `/var/db/macfaceunlock` and only root can write to it. |
 | 🪶 **Light** | While you're logged in, the helper does nothing. The camera runs only during a scan, and recognition takes about a second. |
 
@@ -65,7 +65,7 @@ a green check when it recognizes you.
 
 A normal webcam is a 2D camera. Apple's Face ID has a depth sensor and runs its check in the
 Secure Enclave; this project has neither. A good enough photo or video of you can fool it.
-The blink check stops a printed photo, not a video replay. Treat face unlock as a
+The blink check stops a still photo, not a video replay. Treat face unlock as a
 **convenience**, about as strong as a short PIN that someone could photograph. Don't use it on
 a Mac that holds anything you wouldn't protect with a 4-digit PIN. See [SECURITY.md](SECURITY.md).
 
@@ -77,7 +77,8 @@ a Mac that holds anything you wouldn't protect with a 4-digit PIN. See [SECURITY
 - `sudo` uses `/etc/pam.d/sudo_local`, the file Apple provides for local changes. The system
   PAM files are never touched, and macOS updates leave it alone.
 - The lock screen helper never changes the authorization database. If the saved password ever
-  stops working, it switches itself off rather than retry.
+  stops working, it switches itself off rather than retry. After 5 scans in a row that don't
+  match, it waits until you unlock with Touch ID or your password.
 - It doesn't run in remote (SSH) sessions, so nobody can turn on your camera from elsewhere.
 
 ## Build from source

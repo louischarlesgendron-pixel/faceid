@@ -33,11 +33,10 @@ public final class FaceVerifier {
         let analyzer = FaceAnalyzer()
         let done = DispatchSemaphore(value: 0)
         let lock = NSLock()        // guards `outcome`
-        let state = NSLock()       // guards streak / bestScore / blink
+        let state = NSLock()       // guards `tracker`
         var outcome: VerifyOutcome?
-        var streak = 0
-        var bestScore: Float = -1
-        var blink = BlinkDetector()
+        var tracker = MatchTracker(threshold: config.matchThreshold, requiredFrames: config.requiredMatchingFrames,
+                                   requireBlink: config.requireBlink)
 
         func finish(_ o: VerifyOutcome) {
             lock.lock(); defer { lock.unlock() }
@@ -46,17 +45,14 @@ public final class FaceVerifier {
         }
 
         do {
-            try camera.start { [config, embedder, templates] buffer in
+            try camera.start { [embedder, templates] buffer in
                 guard case .face(let face) = analyzer.analyze(buffer), face.aligned else {
-                    state.lock(); streak = 0; state.unlock(); return
+                    state.lock(); tracker.lostFace(); state.unlock(); return
                 }
                 guard let probe = try? embedder.embed(face.crop) else { return }
                 let score = Similarity.best(probe, against: templates, embedder: embedder.identifier)
                 state.lock()
-                blink.feed(face.eyeOpenness)
-                bestScore = max(bestScore, score)
-                streak = score >= config.matchThreshold ? streak + 1 : 0
-                let decided = streak >= config.requiredMatchingFrames && (!config.requireBlink || blink.blinked)
+                let decided = tracker.feed(score: score, eyeOpenness: face.eyeOpenness)
                 state.unlock()
                 if decided { finish(.match(score: score)) }
             }
@@ -67,7 +63,7 @@ public final class FaceVerifier {
         let timedOut = done.wait(timeout: .now() + config.timeout) == .timedOut
         camera.stop()
         if timedOut {
-            state.lock(); let best = bestScore; state.unlock()
+            state.lock(); let best = tracker.bestScore; state.unlock()
             // A good score without a blink is still a refusal.
             finish(best >= config.matchThreshold ? .timedOut : .noMatch(bestScore: best))
         }

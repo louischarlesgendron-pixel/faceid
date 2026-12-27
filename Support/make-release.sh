@@ -20,6 +20,8 @@ FACEUNLOCK_SIGN_IDENTITY="${FACEUNLOCK_SIGN_IDENTITY:--}" ./Support/make-app.sh
 
 cp -R "build/Face Unlock.app" "$STAGE/"
 cp .build/release/faceunlock pam/pam_faceunlock.so "$STAGE/"
+strip -S "$STAGE/faceunlock"
+codesign --force --options runtime --entitlements Support/app.entitlements --timestamp=none --sign - "$STAGE/faceunlock"
 cp -R build/FaceEmbedding.mlpackage "$STAGE/"
 cp LICENSE "$STAGE/LICENSE"
 cat > "$STAGE/NOTICE-SFace.txt" <<'NOTICE'
@@ -29,8 +31,19 @@ Licensed under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2
 Source: https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface
 NOTICE
 
+if grep -rqaF "$HOME/" "$STAGE"; then
+    echo "The release contains the path of your home folder:" >&2
+    grep -rlaF "$HOME/" "$STAGE" >&2
+    exit 1
+fi
+
 ASSET=FaceUnlock-macos-arm64.tar.gz
 COPYFILE_DISABLE=1 tar -czf "$OUT/$ASSET" -C "$OUT" FaceUnlock
 (cd "$OUT" && shasum -a 256 "$ASSET" > "$ASSET.sha256")
+# install.sh only accepts this exact file.
+SHA=$(awk '{print $1}' "$OUT/$ASSET.sha256")
+VERSION=$(plutil -extract CFBundleShortVersionString raw Support/app-Info.plist)
+sed -i '' -e "s/^SHA256=.*/SHA256=\"$SHA\"/" -e "s/^VERSION=.*/VERSION=\"$VERSION\"/" install.sh
 echo "Built $OUT/$ASSET"
+echo "install.sh now points at v$VERSION. Publish the release first, then push install.sh."
 cat "$OUT/$ASSET.sha256"

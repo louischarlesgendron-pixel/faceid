@@ -30,6 +30,7 @@ public enum SudoIntegration {
     public static func enable() throws {
         guard !isEnabled else { return }
         guard moduleInstalled else { throw Failure.moduleMissing }
+        if let folder = unsafeFolder(above: modulePath) { throw Failure.unsafeFolder(folder) }
         var lines = existingLines()
         try backup()
         // Face goes first: a match skips the rest, anything else falls through to Touch ID and password.
@@ -41,6 +42,19 @@ public enum SudoIntegration {
         guard isEnabled else { return }
         try backup()
         try write(existingLines().filter { !$0.contains("pam_faceunlock.so") })
+    }
+
+    /// The first folder above `path` that someone other than root could change. With one of
+    /// those, any program running as you could swap the module that sudo loads.
+    static func unsafeFolder(above path: String) -> String? {
+        var dir = (path as NSString).deletingLastPathComponent
+        while true {
+            var st = stat()
+            guard lstat(dir, &st) == 0, st.st_mode & S_IFMT == S_IFDIR, st.st_uid == 0,
+                  st.st_mode & (S_IWGRP | S_IWOTH) == 0 else { return dir }
+            if dir == "/" { return nil }
+            dir = (dir as NSString).deletingLastPathComponent
+        }
     }
 
     private static func existingLines() -> [String] {
@@ -68,6 +82,12 @@ public enum SudoIntegration {
 
     public enum Failure: Error, CustomStringConvertible {
         case moduleMissing
-        public var description: String { "The PAM module isn't installed at \(modulePath). Run Support/install.sh first." }
+        case unsafeFolder(String)
+        public var description: String {
+            switch self {
+            case .moduleMissing: return "The PAM module isn't installed at \(modulePath). Run Support/install.sh first."
+            case .unsafeFolder(let f): return "\(f) can be changed without an administrator, so using Face Unlock for sudo wouldn't be safe. Make it owned by root and not writable by others first."
+            }
+        }
     }
 }

@@ -1,4 +1,5 @@
 import CoreML
+import CryptoKit
 import FaceUnlockCore
 import Foundation
 
@@ -12,8 +13,8 @@ import Foundation
 //   faceunlock verify --user NAME              used by pam_faceunlock (exit 0 = match)
 //
 // Used by the Face Unlock app through the macOS administrator prompt:
-//   faceunlock import <payload.json> --user NAME    save a face the app captured
-//   faceunlock score <probe.json> --user NAME       score a probe the app captured (prints JSON)
+//   faceunlock import <payload.json> --sha256 HEX --user NAME    save a face the app captured
+//   faceunlock score <probe.json> --sha256 HEX --user NAME       score a probe the app captured (prints JSON)
 //   faceunlock enable-sudo | disable-sudo
 //   faceunlock set strictness relaxed|standard|strict
 //   faceunlock set blink on|off
@@ -37,9 +38,20 @@ func requireRoot() {
 
 /// The human behind sudo, not root.
 func targetUser() -> String {
-    if let u = option("--user") { return u }
-    if let u = ProcessInfo.processInfo.environment["SUDO_USER"], !u.isEmpty { return u }
-    return NSUserName()
+    let sudoUser = ProcessInfo.processInfo.environment["SUDO_USER"].flatMap { $0.isEmpty ? nil : $0 }
+    let user = option("--user") ?? sudoUser ?? NSUserName()
+    // Used in a file path.
+    guard TemplateStore.isValidUser(user) else { fail("not a valid user name") }
+    return user
+}
+
+/// Reads a file the app handed over, once, and refuses it unless it's what you approved.
+func readPayload(_ url: URL) throws -> Data {
+    guard let expected = option("--sha256") else { fail("--sha256 is required") }
+    let data = try Data(contentsOf: url)
+    let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    guard actual == expected.lowercased() else { fail("the file changed after you approved it; nothing was saved") }
+    return data
 }
 
 func ensureCamera() {
@@ -122,7 +134,17 @@ case "verify", "test":
         let templates = try TemplateStore(user: targetUser()).load()
         // The PAM path never uses the dev embedder, even if the env var is set.
         let embedder = try Embedders.best(allowDevFallback: isTest && devFallback)
+        let watchdog = DispatchWorkItem { exit(2) }
+        if !isTest {
+            // A hung camera must not hold up sudo while pam_faceunlock waits for the approval below.
+            DispatchQueue.global().asyncAfter(deadline: .now() + config.timeout + 1, execute: watchdog)
+        }
         let outcome = FaceVerifier(config: config, embedder: embedder, templates: templates).run()
+        watchdog.cancel()
+        if !isTest, case .match = outcome {
+            // Being in front of the camera isn't consent: any program can run sudo.
+            guard SudoApproval.ask(SudoApproval.requester()) else { exit(1) }
+        }
         if isTest { print(outcome) }
         exit(outcome.exitCode)
     } catch {
@@ -134,7 +156,7 @@ case "import":
     guard args.count >= 2 else { fail("usage: faceunlock import <payload.json> --user NAME") }
     do {
         let url = URL(fileURLWithPath: args[1])
-        let payload = try JSONDecoder().decode(EnrollmentPayload.self, from: Data(contentsOf: url))
+        let payload = try JSONDecoder().decode(EnrollmentPayload.self, from: readPayload(url))
         // Only accept embeddings from the model that is installed, so a payload made
         // with the insecure dev embedder can never become a real template.
         let embedder = try Embedders.best(allowDevFallback: false)
@@ -155,7 +177,7 @@ case "score":
     guard args.count >= 2 else { fail("usage: faceunlock score <probe.json> --user NAME") }
     do {
         let url = URL(fileURLWithPath: args[1])
-        let probe = try JSONDecoder().decode(ProbePayload.self, from: Data(contentsOf: url))
+        let probe = try JSONDecoder().decode(ProbePayload.self, from: readPayload(url))
         try? FileManager.default.removeItem(at: url)
         let templates = try TemplateStore(user: targetUser()).load()
         let best = probe.embeddings.map { Similarity.best($0, against: templates, embedder: probe.embedder) }.max() ?? -1

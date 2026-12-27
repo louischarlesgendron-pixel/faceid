@@ -66,6 +66,10 @@ public struct TemplateStore {
     public let user: String
     public init(user: String) { self.user = user }
 
+    public static func isValidUser(_ user: String) -> Bool {
+        user.range(of: "^[A-Za-z0-9_][A-Za-z0-9._-]*\\z", options: .regularExpression) != nil
+    }
+
     private var url: URL {
         FaceUnlockConfig.storeDirectory.appendingPathComponent("\(user).json")
     }
@@ -104,7 +108,7 @@ public struct TemplateStore {
     }
 
     static func grantRead(to user: String, path: String) {
-        guard user != "root", user.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil else { return }
+        guard user != "root", isValidUser(user) else { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/chmod")
         p.arguments = ["+a", "\(user) allow read", path]

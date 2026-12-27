@@ -2,6 +2,7 @@
 # Installs the helper, the PAM module and Face Unlock.app. Does not switch anything on.
 # Run from the repo root:  sudo ./Support/install.sh
 set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 [[ $EUID -eq 0 ]] || { echo "Run with sudo."; exit 1; }
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_USER="${SUDO_USER:-}"
@@ -30,8 +31,12 @@ install -o root -g wheel -m 755 "$CLI" /usr/local/libexec/faceunlock
 install -o root -g wheel -m 444 "$PAM" /usr/local/lib/pam/pam_faceunlock.so
 install -d -o root -g wheel -m 755 /var/db/macfaceunlock
 
+# Copy the app in full before touching the installed one.
+NEW="/Applications/.Face Unlock.app.new"
+rm -rf "$NEW"
+cp -R "$APP" "$NEW"
 rm -rf "/Applications/Face Unlock.app"
-cp -R "$APP" /Applications/
+mv "$NEW" "/Applications/Face Unlock.app"
 
 # sudo is NOT switched on here. Turn it on in the app, or with:
 #   sudo /usr/local/libexec/faceunlock enable-sudo

@@ -21,10 +21,12 @@
 | Helper must be root-owned and not group/world writable | A user-level process can't swap in a helper that always says "match" |
 | Face templates in `/var/db/macfaceunlock`, root-owned, mode 0600 | Malware running as you can't enroll an attacker's face |
 | PAM module execs the helper directly with a clean environment | No socket or XPC service a user process could impersonate |
-| Remote sessions are skipped | Prevents an SSH attacker from using your face at the desk to get root |
+| Remote sessions are skipped, using the login session macOS records | Prevents an SSH attacker from using your face at the desk to get root |
+| A face match for `sudo` needs a click on Approve | Any program can run `sudo` while you sit at your Mac. The dialog shows the command and who asked |
 | Exactly one face must be visible | Avoids matching you while someone else is at the keyboard |
-| Several consecutive matching frames + blink | Single-frame flukes and still photos are rejected |
-| Hard timeout (default 4 s, max 10 s) | A hung camera never stalls the prompt |
+| Several consecutive matching frames + a blink from the same, uninterrupted face | Single-frame flukes and still photos are rejected, also when someone else blinks first |
+| Hard timeout (default 4 s for the camera, plus 15 s to approve) | A hung camera never stalls the prompt for long |
+| Hardened runtime on the app and helper | Other programs can't load code into the app to use its camera, Accessibility or saved password |
 | Dev embedder can't be used by the PAM path | The insecure fallback can't silently become your auth |
 
 ## Lock screen unlock (experimental, opt-in)
@@ -47,9 +49,10 @@ What this costs:
 - Malware already running as you and holding Accessibility could also type, but it could do far
   worse anyway.
 
-Safeguards: never types while you've pressed a key in the last 2 s; never within 5 s of locking;
-if the typed password doesn't unlock the screen it pauses itself until you set it up again, so a
-changed password can't trigger account lockout; turning the switch off removes the LaunchAgent and
+Safeguards: never starts typing if you've pressed a key in the last 2 s; checks before every key
+that the screen is still locked and your account is on screen; after 5 scans in a row that see a
+face but don't match, it waits until you unlock another way; if the saved password turns out to be
+wrong it pauses itself until you set it up again, so a changed password can't trigger account lockout; turning the switch off removes the LaunchAgent and
 deletes the stored password.
 
 ## Things still to harden
@@ -58,7 +61,9 @@ deletes the stored password.
   key in the System keychain would help against disk theft without FileVault.
 - Add a configurable "face + password" mode for people who want face as a second factor
   rather than an alternative.
-- Rate-limit attempts and log every face success to the unified log for review.
+- With lock screen unlock on, programs running as you can read your face templates. Matching in
+  a root helper would fix that.
+- Releases aren't notarized by Apple. `install.sh` holds the checksum of the exact file it accepts.
 
 ## Reporting a vulnerability
 

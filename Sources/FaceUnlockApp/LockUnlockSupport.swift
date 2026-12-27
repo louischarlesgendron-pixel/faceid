@@ -16,6 +16,13 @@ enum LockSettings {
         set { defaults.set(newValue, forKey: pausedKey) }
     }
 
+    /// True from just before the helper types until it knows the result, so a crash in between
+    /// is noticed on the next start instead of retrying a password that may be wrong.
+    static var typingUnresolved: Bool {
+        get { defaults.bool(forKey: "lockUnlockTypingUnresolved") }
+        set { defaults.set(newValue, forKey: "lockUnlockTypingUnresolved"); defaults.synchronize() }
+    }
+
     enum StartMode: String, CaseIterable { case onLock = "lock", onWake = "wake", onTouch = "touch" }
     static let startModeKey = "lockUnlockStartMode"
 
@@ -74,6 +81,19 @@ enum LockKeychain {
         var out: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    /// Is a password saved? Doesn't read it.
+    static func exists(user: String) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: user,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var out: CFTypeRef?
+        return SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess
     }
 
     static func delete(user: String) {
@@ -174,8 +194,18 @@ enum LockAgentInstaller {
 
 /// Is the screen locked right now?
 enum ScreenLock {
-    static var isLocked: Bool {
-        guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
-        return (dict["CGSSessionScreenIsLocked"] as? Bool) ?? ((dict["CGSSessionScreenIsLocked"] as? Int) == 1)
+    static var isLocked: Bool { flag("CGSSessionScreenIsLocked", in: session) }
+
+    /// Locked, and this account is the one on screen. False after fast user switching, when
+    /// the visible login screen belongs to somebody else.
+    static var isLockedOnScreen: Bool {
+        let s = session
+        return flag("CGSSessionScreenIsLocked", in: s) && flag(kCGSessionOnConsoleKey as String, in: s)
+    }
+
+    private static var session: [String: Any] { CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:] }
+
+    private static func flag(_ key: String, in s: [String: Any]) -> Bool {
+        (s[key] as? Bool) ?? ((s[key] as? Int) == 1)
     }
 }
