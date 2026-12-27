@@ -12,14 +12,14 @@ import os
 final class LockScanner: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     enum Outcome: CustomStringConvertible {
         case match(score: Float)
-        case noMatch(bestScore: Float, blinked: Bool)
+        case noMatch(bestScore: Float, blinked: Bool, sawFace: Bool)
         case cancelled(String)
         case failed(String)
 
         var description: String {
             switch self {
             case .match(let s): return "match \(s)"
-            case .noMatch(let s, let b): return "no match in time (best score \(s), blink \(b ? "seen" : "not seen"))"
+            case .noMatch(let s, let b, _): return "no match in time (best score \(s), blink \(b ? "seen" : "not seen"))"
             case .cancelled(let why): return "cancelled: \(why)"
             case .failed(let why): return "failed: \(why)"
             }
@@ -51,12 +51,7 @@ final class LockScanner: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
     private var active = false
     private var started = Date()
     private var templates: [FaceTemplate] = []
-    private var threshold: Float = 1
-    private var requiredFrames = 2
-    private var requireBlink = true
-    private var streak = 0
-    private var bestScore: Float = -1
-    private var blink = BlinkDetector()
+    private var tracker = MatchTracker(threshold: 1, requiredFrames: 2, requireBlink: true)
     private var outcome: Outcome?
     private var timings = Timings()
     private var shouldContinue: () -> String? = { nil }
@@ -106,7 +101,7 @@ final class LockScanner: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
     }
 
     /// Runs one scan and blocks until a decision, `timeout`, or `shouldContinue` returns a reason to stop.
-    /// With `requireBlink`, a blink seen at any point counts; `requiredFrames` consecutive matching frames are needed.
+    /// With `requireBlink`, the blink must come from the matching face (see MatchTracker); `requiredFrames` consecutive matching frames are needed.
     func scan(user: String, threshold: Float, requiredFrames: Int, requireBlink: Bool, timeout: TimeInterval,
               triggeredAt: Date, shouldContinue: @escaping () -> String?) -> (Outcome, Timings) {
         guard let embedder else { return (.failed("no face model"), Timings()) }
@@ -117,12 +112,10 @@ final class LockScanner: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
 
         lock.lock()
         self.templates = templates
-        self.threshold = threshold
-        self.requiredFrames = requiredFrames
-        self.requireBlink = requireBlink
+        tracker = MatchTracker(threshold: threshold, requiredFrames: requiredFrames, requireBlink: requireBlink)
         self.shouldContinue = shouldContinue
         started = triggeredAt
-        streak = 0; bestScore = -1; blink = BlinkDetector(); outcome = nil; timings = Timings()
+        outcome = nil; timings = Timings()
         done = DispatchSemaphore(value: 0)
         active = true
         let done = self.done
@@ -143,8 +136,8 @@ final class LockScanner: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         while done.wait(timeout: .now() + 0.1) == .timedOut {
             if let why = shouldContinue() { finish(.cancelled(why)); break }
             if Date() > deadline {
-                lock.lock(); let best = bestScore, blinked = blink.blinked; lock.unlock()
-                finish(.noMatch(bestScore: best, blinked: blinked))
+                lock.lock(); let t = tracker; lock.unlock()
+                finish(.noMatch(bestScore: t.bestScore, blinked: t.blinked, sawFace: t.sawFace))
                 break
             }
         }
@@ -174,17 +167,14 @@ final class LockScanner: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         if let why = stop() { finish(.cancelled(why)); return }
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         guard case .face(let face) = analyzer.analyze(buffer), face.aligned else {
-            lock.lock(); streak = 0; lock.unlock(); return
+            lock.lock(); tracker.lostFace(); lock.unlock(); return
         }
         guard let probe = try? embedder.embed(face.crop) else { return }
 
         lock.lock()
         if timings.firstFace == nil { timings.firstFace = Date().timeIntervalSince(started) }
         let score = Similarity.best(probe, against: templates, embedder: embedder.identifier)
-        blink.feed(face.eyeOpenness)
-        bestScore = max(bestScore, score)
-        streak = score >= threshold ? streak + 1 : 0
-        let decided = streak >= requiredFrames && (!requireBlink || blink.blinked)
+        let decided = tracker.feed(score: score, eyeOpenness: face.eyeOpenness)
         lock.unlock()
         if decided { finish(.match(score: score)) }
     }

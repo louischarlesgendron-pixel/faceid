@@ -12,6 +12,7 @@ struct LockSetupSheet: View {
     @State private var understood = false
     @State private var password = ""
     @State private var checking = false
+    @State private var saveTask: Task<Void, Never>?
     @State private var error: String?
     @State private var accessibility = AccessibilityPermission.isGranted
     @State private var camera = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
@@ -39,6 +40,7 @@ struct LockSetupSheet: View {
             camera = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
         }
         .onDisappear {
+            saveTask?.cancel()
             // Cancelled after the password step: don't leave the password in the Keychain
             // when nothing will use it.
             if step != .done && !LockAgentInstaller.isInstalled { LockKeychain.delete(user: model.user) }
@@ -160,10 +162,11 @@ struct LockSetupSheet: View {
         guard !password.isEmpty else { return }
         checking = true; error = nil
         let user = model.user, pw = password
-        Task.detached {
+        saveTask = Task.detached {
             let ok = PasswordCheck.verify(user: user, password: pw)
             await MainActor.run {
                 checking = false
+                guard !Task.isCancelled else { return }   // the sheet was closed while checking
                 guard ok else { error = "That password isn’t correct."; return }
                 do {
                     try LockKeychain.save(pw, user: user)

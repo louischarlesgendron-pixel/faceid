@@ -23,5 +23,6 @@ let package = Package(
             ]
         ),
         .executableTarget(name: "FaceUnlockApp", dependencies: ["FaceUnlockCore"]),
+        .testTarget(name: "FaceUnlockCoreTests", dependencies: ["FaceUnlockCore"]),
     ]
 )

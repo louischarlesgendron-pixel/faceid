@@ -21,8 +21,11 @@ import os
 ///   sleep) and keeps trying for at most 30 seconds. A lock with the display still on (power
 ///   button, Ctrl-Cmd-Q) only starts a scan by itself with "When the screen locks or wakes"
 ///   (a 10-second scan after 1 second); otherwise it waits 5 seconds and needs a touch.
-/// - If a typed password doesn't unlock the screen, it pauses itself and never retries
-///   until you run setup again, so a changed password can't cause lockouts.
+/// - Checks before every single key that the screen is still locked and this account is on
+///   screen, and stops at once if not, so the password can't spill into another app.
+/// - If the saved password is wrong, it pauses itself until you run setup again, so a changed
+///   password can't cause lockouts.
+/// - After 5 scans in a row that saw a face but no match, it stops until you unlock another way.
 final class LockAgent {
     static func runForever() -> Never {
         // Background-only, so it can draw the lock screen badge without counting as the running
@@ -76,6 +79,11 @@ final class LockAgent {
     private var lastAttempt = Date.distantPast
     private var attempting = false
     private var lastSkipReason: String?
+    /// Scans since the last unlock that saw a face and didn't match it.
+    private var failedScans = 0
+    private static let maxFailedScans = 5
+    /// Times in a row a correct saved password was typed without unlocking. Used on `queue`.
+    private var failedTyping = 0
     /// The display slept at some point since this lock began, so a wake means someone came back.
     private var sleptWhileLocked = false
     private var displayWasAsleep = false
@@ -97,6 +105,8 @@ final class LockAgent {
         log.notice("lock agent started for \(self.user, privacy: .public); camera: \(Self.cameraStatus, privacy: .public), accessibility: \(AccessibilityPermission.isGranted ? "granted" : "missing", privacy: .public), start: \(LockSettings.startMode.rawValue, privacy: .public)")
         scanner.prepare()
         indicator.prepare()
+        // The helper stopped right after typing last time: make sure the password is right.
+        if LockSettings.typingUnresolved { queue.async { [weak self] in self?.pauseIfPasswordIsWrong() } }
 
         let dnc = DistributedNotificationCenter.default()
         dnc.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
@@ -114,6 +124,7 @@ final class LockAgent {
             self.lastUnlockAt = Date()
             self.lockedSince = nil
             self.lastSkipReason = nil
+            self.failedScans = 0
             self.sleptWhileLocked = false
             self.wakeScanUntil = nil
             self.stopWatching()
@@ -173,6 +184,7 @@ final class LockAgent {
         guard ScreenLock.isLocked else {
             lockedSince = nil
             wakeScanUntil = nil
+            failedScans = 0
             // Unlocked with no notification: stop once nothing is running.
             if !attempting { stopWatching() }
             return
@@ -266,6 +278,8 @@ final class LockAgent {
     private func skipReason(wakeScan: Bool) -> String? {
         if attempting { return "an attempt is already running" }
         if !ScreenLock.isLocked { return "screen is not locked" }
+        if !ScreenLock.isLockedOnScreen { return "another account is on screen" }
+        if failedScans >= Self.maxFailedScans { return "\(failedScans) scans in a row didn't match. Unlock with Touch ID or your password first" }
         if let paused = LockSettings.pausedReason { return "paused: \(paused)" }
         guard let since = lockedSince else { return "lock time unknown" }
         // After a wake the display has been asleep since the lock, so neither wait applies.
@@ -292,8 +306,9 @@ final class LockAgent {
 
     private func attempt(triggeredAt: Date, timeout: TimeInterval) {
         defer { DispatchQueue.main.async { self.attempting = false } }
-        guard let password = LockKeychain.load(user: user) else {
-            log.error("attempt stopped: no stored password, or the Keychain refused without a prompt")
+        guard LockKeychain.exists(user: user) else {
+            log.error("attempt stopped: no stored password")
+            DispatchQueue.main.async { self.indicator.hide() }
             return
         }
         let config = FaceUnlockConfig.load()
@@ -302,51 +317,101 @@ final class LockAgent {
             requiredFrames: config.requireBlink ? 2 : 3,
             requireBlink: config.requireBlink, timeout: timeout,
             triggeredAt: triggeredAt,
-            shouldContinue: { ScreenLock.isLocked ? nil : "the screen was unlocked" })
+            shouldContinue: { ScreenLock.isLockedOnScreen ? nil : "the screen was unlocked or another account is on screen" })
         log.notice("scan: \(outcome.description, privacy: .public); \(timings.description, privacy: .public)")
         guard case .match = outcome else {
             DispatchQueue.main.async {
-                if case .noMatch = outcome { self.indicator.show(.failed) } else { self.indicator.hide() }
+                if case .noMatch(_, _, let sawFace) = outcome {
+                    if sawFace { self.failedScans += 1 }
+                    self.indicator.show(.failed)
+                } else { self.indicator.hide() }
             }
             return
         }
         DispatchQueue.main.async { self.indicator.show(.matched) }
 
-        // Don't type over you: wait until no key has been pressed for 2 seconds (up to 4 s).
-        let waitUntil = Date().addingTimeInterval(4)
-        while !userIsNotTyping() && Date() < waitUntil && ScreenLock.isLocked { Thread.sleep(forTimeInterval: 0.1) }
-        guard ScreenLock.isLocked else { log.notice("not typing: the screen was unlocked"); return }
-        guard userIsNotTyping() else { log.notice("not typing: you kept typing"); return }
+        // Read only now that the face matched.
+        guard let password = LockKeychain.load(user: user) else {
+            log.error("not typing: the Keychain refused the saved password without a prompt")
+            return
+        }
 
-        log.notice("typing the saved password (\(String(format: "%.2f", Date().timeIntervalSince(triggeredAt)), privacy: .public)s after the trigger)")
+        // Don't type over you: wait until no key has been pressed for 2 seconds and no modifier
+        // is held (up to 4 s). A held Command would turn the password into shortcuts,
+        // and the password field isn't ready while the display is still waking up.
+        let waitUntil = Date().addingTimeInterval(4)
+        while !(userIsNotTyping() && !Self.displayAsleep) && Date() < waitUntil && ScreenLock.isLockedOnScreen { Thread.sleep(forTimeInterval: 0.1) }
+        guard ScreenLock.isLockedOnScreen else { log.notice("not typing: the screen was unlocked or another account is on screen"); return }
+        guard userIsNotTyping() else { log.notice("not typing: you kept typing"); return }
+        guard !Self.displayAsleep else { log.notice("not typing: the display is still asleep"); return }
+
+        log.notice("typing the saved password")
         let unlockBefore = lastUnlockAt
-        let typingStarted = Date()
-        clearPasswordField()
-        type(password)
+        LockSettings.typingUnresolved = true
+        let stillLocked = { [weak self] in ScreenLock.isLockedOnScreen && self?.lastUnlockAt == unlockBefore }
+        guard clearPasswordField(while: stillLocked), type(password, while: stillLocked) else {
+            // Return was not pressed, so nothing was submitted.
+            LockSettings.typingUnresolved = false
+            log.notice("stopped typing: the screen was unlocked by something else (Touch ID, Apple Watch or you)")
+            return
+        }
         let typingEnded = Date()
 
-        // Did it work? If not, pause for good: a wrong stored password must never be retried.
+        // Did it work? A wrong stored password must never be retried.
         let checkUntil = Date().addingTimeInterval(4)
         while ScreenLock.isLocked && Date() < checkUntil { Thread.sleep(forTimeInterval: 0.1) }
         Thread.sleep(forTimeInterval: 0.3)   // let the unlock notification arrive
         let unlockedAt = lastUnlockAt
         if ScreenLock.isLocked {
-            LockSettings.pausedReason = "The saved password didn’t unlock your Mac. It may have changed. Set up lock screen unlock again to resume."
-            log.error("typed password did not unlock; pausing")
-        } else if unlockedAt == unlockBefore {
+            failedTyping += 1
+            // The password can be right and still not land, for example when a key press mixes in.
+            // Allow that once, then pause.
+            if pauseIfPasswordIsWrong() { return }
+            if failedTyping >= 2 { pause() } else { log.error("the saved password is right but didn't unlock the screen") }
+            return
+        }
+        failedTyping = 0
+        if unlockedAt.timeIntervalSince(typingEnded) > 1 || unlockedAt == unlockBefore {
+            // Slow enough that you may have unlocked with Touch ID after a wrong password.
+            if pauseIfPasswordIsWrong() { return }
+        }
+        LockSettings.typingUnresolved = false
+        if unlockedAt == unlockBefore {
             log.notice("unlocked, but macOS sent no unlock notification, so the method is unknown")
-        } else if unlockedAt < typingStarted {
-            log.notice("unlocked by something else (Touch ID, Apple Watch or you) before typing started")
-        } else if unlockedAt < typingEnded {
-            log.notice("unlocked by something else (Touch ID, Apple Watch or you) while typing")
         } else {
             // loginwindow confirms the method in its own log: "Screen unlock succeeded using password".
-            log.notice("unlocked \(Int(unlockedAt.timeIntervalSince(typingEnded) * 1000), privacy: .public) ms after the typed password was entered, \(String(format: "%.2f", unlockedAt.timeIntervalSince(triggeredAt)), privacy: .public)s after the trigger")
+            // Rounded: an exact time would give away the password's length.
+            let seconds = (unlockedAt.timeIntervalSince(triggeredAt) * 2).rounded() / 2
+            log.notice("unlocked after the typed password, about \(String(format: "%.1f", seconds), privacy: .public)s after the trigger")
         }
+    }
+
+    private func pause() {
+        LockSettings.pausedReason = "The saved password didn’t unlock your Mac. It may have changed. Set up lock screen unlock again to resume."
+        LockSettings.typingUnresolved = false
+        log.error("typed password did not unlock; pausing")
+    }
+
+    /// Asks macOS whether the saved password is still right, once, and pauses if it isn't.
+    @discardableResult
+    private func pauseIfPasswordIsWrong() -> Bool {
+        // No password to check (the Keychain refused, or setup removed it): nothing to conclude.
+        guard let password = LockKeychain.load(user: user) else {
+            LockSettings.typingUnresolved = false
+            return false
+        }
+        if PasswordCheck.verify(user: user, password: password) {
+            LockSettings.typingUnresolved = false
+            return false
+        }
+        pause()
+        return true
     }
 
     private func userIsNotTyping() -> Bool {
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) > 2
+            && CGEventSource.flagsState(.combinedSessionState)
+                .isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate, .maskShift])
     }
 
     private func postKey(_ code: CGKeyCode, flags: CGEventFlags = [], source: CGEventSource?) {
@@ -359,27 +424,36 @@ final class LockAgent {
 
     /// A key pressed to wake the screen can leave a character in the field; remove it so the
     /// typed password isn't appended to it (which would fail and pause Face Unlock).
-    private func clearPasswordField() {
+    /// Returns false, without finishing, as soon as `stillLocked` is false.
+    private func clearPasswordField(while stillLocked: () -> Bool) -> Bool {
         let source = CGEventSource(stateID: .hidSystemState)
+        guard stillLocked() else { return false }
         postKey(0, flags: .maskCommand, source: source)   // Cmd-A
         usleep(12_000)
+        guard stillLocked() else { return false }
         postKey(51, source: source)                       // Delete
         usleep(12_000)
+        return true
     }
 
     /// Types text with Unicode key events (independent of keyboard layout), then Return.
-    private func type(_ text: String) {
+    /// Returns false, without pressing Return, as soon as `stillLocked` is false.
+    private func type(_ text: String, while stillLocked: () -> Bool) -> Bool {
         let source = CGEventSource(stateID: .hidSystemState)
         for unit in text.utf16 {
+            guard stillLocked() else { return false }
             var u = unit
             guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
                   let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { continue }
+            down.flags = []; up.flags = []
             down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &u)
             up.keyboardSetUnicodeString(stringLength: 1, unicodeString: &u)
             down.post(tap: .cghidEventTap)
             up.post(tap: .cghidEventTap)
             usleep(12_000)
         }
+        guard stillLocked() else { return false }
         postKey(36, source: source)   // Return
+        return true
     }
 }

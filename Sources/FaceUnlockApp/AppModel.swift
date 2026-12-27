@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CryptoKit
 import FaceUnlockCore
 import Foundation
 import UniformTypeIdentifiers
@@ -17,6 +18,7 @@ final class AppModel: ObservableObject {
     @Published var lockUnlockEnabled = false
     @Published var lockUnlockPaused: String?
     @Published var lockStartMode: LockSettings.StartMode = .onWake
+    @Published var lockBadgeStyle: LockSettings.BadgeStyle = .notch
     /// The lock-screen helper shares the app's permissions; it can't ask for them while locked.
     @Published var lockUnlockMissingPermission: String?
     @Published var busy = false
@@ -25,7 +27,11 @@ final class AppModel: ObservableObject {
     let user = NSUserName()
     let devEmbedderAllowed = ProcessInfo.processInfo.environment["FACEUNLOCK_ALLOW_DEV_EMBEDDER"] == "1"
 
-    init() { refresh() }
+    init() {
+        // A saved password that nothing uses, for example after an interrupted setup.
+        if !LockAgentInstaller.isInstalled { LockKeychain.delete(user: user) }
+        refresh()
+    }
 
     /// With FACEUNLOCK_ALLOW_DEV_EMBEDDER=1 the setup flow opens without the helper or a model,
     /// so the UI can be tried during development. Saving still needs the helper.
@@ -41,6 +47,7 @@ final class AppModel: ObservableObject {
         lockUnlockEnabled = LockAgentInstaller.isInstalled
         lockUnlockPaused = LockSettings.pausedReason
         lockStartMode = LockSettings.startMode
+        lockBadgeStyle = LockSettings.badgeStyle
         let cameraOK = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
         lockUnlockMissingPermission = !lockUnlockEnabled ? nil
             : !cameraOK ? "Camera"
@@ -66,6 +73,11 @@ final class AppModel: ObservableObject {
         try LockAgentInstaller.install()
         LockSettings.pausedReason = nil
         refresh()
+    }
+
+    func setLockBadgeStyle(_ style: LockSettings.BadgeStyle) {
+        LockSettings.badgeStyle = style
+        lockBadgeStyle = style
     }
 
     func setLockStartMode(_ mode: LockSettings.StartMode) {
@@ -95,16 +107,16 @@ final class AppModel: ObservableObject {
     }
 
     func save(_ payload: EnrollmentPayload) async throws {
-        let url = try writeTemp(payload, name: "enroll")
+        let (url, sha) = try writeTemp(payload, name: "enroll")
         defer { try? FileManager.default.removeItem(at: url) }
-        _ = try await Privileged.run(["import", url.path, "--user", user], prompt: "Face Unlock wants to save your face.")
+        _ = try await Privileged.run(["import", url.path, "--sha256", sha, "--user", user], prompt: "Face Unlock wants to save your face.")
         refresh()
     }
 
     func score(_ probe: ProbePayload) async throws -> ScoreResult {
-        let url = try writeTemp(probe, name: "probe")
+        let (url, sha) = try writeTemp(probe, name: "probe")
         defer { try? FileManager.default.removeItem(at: url) }
-        let out = try await Privileged.run(["score", url.path, "--user", user], prompt: "Face Unlock wants to compare your face with the saved ones.")
+        let out = try await Privileged.run(["score", url.path, "--sha256", sha, "--user", user], prompt: "Face Unlock wants to compare your face with the saved ones.")
         return try JSONDecoder().decode(ScoreResult.self, from: Data(out.utf8))
     }
 
@@ -132,11 +144,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func writeTemp<T: Encodable>(_ value: T, name: String) throws -> URL {
+    /// Also returns the data's SHA-256. It goes in the command you approve, so another program
+    /// can't swap the file while the administrator prompt is open.
+    private func writeTemp<T: Encodable>(_ value: T, name: String) throws -> (URL, String) {
         let dir = FileManager.default.temporaryDirectory
         let url = dir.appendingPathComponent("faceunlock-\(name)-\(UUID().uuidString).json")
-        try JSONEncoder().encode(value).write(to: url, options: [.atomic])
+        let data = try JSONEncoder().encode(value)
+        try data.write(to: url, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        return url
+        return (url, SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
     }
 }

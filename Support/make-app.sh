@@ -22,11 +22,17 @@ IDENTITY="${FACEUNLOCK_SIGN_IDENTITY:-}"
 if [[ -z "$IDENTITY" ]]; then
     IDENTITY=$(security find-identity -p codesigning -v 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')
 fi
-if [[ -n "$IDENTITY" ]]; then
-    codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
+# The hardened runtime stops other programs from loading code into the app, which can read the
+# saved password and use the camera and Accessibility. It needs the camera entitlement.
+SIGN=(codesign --force --options runtime --entitlements Support/app.entitlements --timestamp=none)
+# Debug symbols contain the path of your home folder.
+strip -S "$APP/Contents/MacOS/FaceUnlock"
+if [[ -n "$IDENTITY" && "$IDENTITY" != - ]]; then
+    "${SIGN[@]}" --sign "$IDENTITY" "$APP"
     echo "Signed with $IDENTITY"
 else
-    codesign --force --sign - --timestamp=none "$APP"
+    "${SIGN[@]}" --sign - "$APP"
     echo "Signed ad hoc: camera and Accessibility permissions reset after each rebuild."
 fi
+codesign -d --verbose=2 "$APP" 2>&1 | grep 'flags=.*runtime' >/dev/null || { echo "The app isn't protected by the hardened runtime." >&2; exit 1; }
 echo "Built $APP"

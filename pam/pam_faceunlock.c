@@ -9,7 +9,9 @@
  *
  * Options:
  *   helper=/path      helper binary (default /usr/local/libexec/faceunlock)
- *   timeout=N         seconds before the helper is killed (default 4, max 10)
+ *   timeout=N         seconds allowed for the camera (default 4, max 10). After a match the
+ *                     helper asks you to approve the command, which may take APPROVAL_SECONDS
+ *                     more. The helper itself gives up if the camera hangs.
  *   allow_remote      also run for remote sessions (default: skip them)
  */
 #include <errno.h>
@@ -29,13 +31,34 @@
 #include <security/pam_appl.h>
 #include <security/pam_modules.h>
 
+#ifdef __APPLE__
+#include <Security/AuthSession.h>
+#endif
+
 #define DEFAULT_HELPER "/usr/local/libexec/faceunlock"
 #define DEFAULT_TIMEOUT 4
 #define MAX_TIMEOUT 10
+#define APPROVAL_SECONDS 16   /* a little longer than SudoApproval.timeout */
+
+/* Every folder above the helper must belong to root too, or it could be swapped as a whole. */
+static int folders_are_trusted(const char *path) {
+    char dir[1024];
+    if (path[0] != '/' || strlen(path) >= sizeof dir) return 0;
+    strcpy(dir, path);
+    for (;;) {
+        struct stat st;
+        char *slash = strrchr(dir, '/');
+        if (slash == dir) slash[1] = '\0'; else *slash = '\0';
+        if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
+        if (st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH))) return 0;
+        if (dir[1] == '\0') return 1;
+    }
+}
 
 static int helper_is_trusted(const char *path) {
     struct stat st;
-    if (stat(path, &st) != 0) return 0;
+    if (!folders_are_trusted(path)) return 0;
+    if (lstat(path, &st) != 0) return 0;                /* a symlink is not a regular file */
     if (!S_ISREG(st.st_mode)) return 0;
     if (st.st_uid != 0) return 0;                       /* must be owned by root */
     if (st.st_mode & (S_IWGRP | S_IWOTH)) return 0;     /* nobody else may modify it */
@@ -43,6 +66,14 @@ static int helper_is_trusted(const char *path) {
 }
 
 static int is_remote(pam_handle_t *pamh) {
+#ifdef __APPLE__
+    /* The kernel's own record of the login session. Unlike the variables below, the caller
+     * can't remove it: an SSH login has no access to the screen. */
+    SecuritySessionId sid = 0;
+    SessionAttributeBits bits = 0;
+    if (SessionGetInfo(callerSecuritySession, &sid, &bits) != errSessionSuccess) return 1;
+    if ((bits & sessionIsRemote) || !(bits & sessionHasGraphicAccess)) return 1;
+#endif
     const void *rhost = NULL;
     if (pam_get_item(pamh, PAM_RHOST, &rhost) == PAM_SUCCESS && rhost && *(const char *)rhost) return 1;
     /* sudo keeps SSH_* out of the env by default, but check what PAM sees. */
@@ -106,7 +137,7 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
         return PAM_IGNORE;
     }
 
-    int rc = run_helper(helper, user, timeout_s);
+    int rc = run_helper(helper, user, timeout_s + APPROVAL_SECONDS);
     if (rc == 0) {
         syslog(LOG_AUTHPRIV | LOG_NOTICE, "pam_faceunlock: face match for %s", user);
         return PAM_SUCCESS;
